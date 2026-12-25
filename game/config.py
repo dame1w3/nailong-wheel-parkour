@@ -1,67 +1,87 @@
-"""游戏核心常量、物理参数、地形几何与海拔生态配色。"""
+"""v2.0 像素马里奥风百米攀登跑酷 — 核心常量、平台物理参数与海拔生态配色。"""
 
 from __future__ import annotations
 
-WINDOW_TITLE = "奶龙独轮车：百米爬升跑酷"
+WINDOW_TITLE = "奶龙独轮车 v2.0：像素百米攀登"
 SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 720
 FPS = 60
 
-# 海拔与里程碑配置
+# 像素网格与瓦片尺寸（16x16 原始像素经 3x 最近邻放大为 48x48）
+PIXEL_SCALE = 3
+TILE_SIZE = 48
+
+# 海拔换算：世界 Y 轴向上为负，起点地面在 Y=0，每向上 48px = 1m，100m 峰顶在 Y=-4800
+WORLD_START_Y = 0.0
+PIXELS_PER_METER = 48.0
 MAX_ALTITUDE = 100.0
+CHECKPOINT_ALTITUDES = (25, 50, 75)
 MILESTONES = (25, 50, 75, 100)
 
-# 3 条爬升跑道（0=上轨, 1=中轨, 2=下轨）
-NUM_LANES = 3
-LANE_NAMES = ("上轨", "中轨", "下轨")
-LANE_BASE_Y = (472.0, 554.0, 636.0)
-LANE_SPACING = 82.0
-# 跑道从左向右自然上坡的斜率（每向右 1px，屏幕 Y 减小 0.115px）
-SLOPE_DY_PER_PX = -0.115
+# 生命值与无敌帧（v2.0 升级为 7 颗像素爱心）
+MAX_HP = 7
+INVULN_DURATION = 1.6
 
-# 玩家移动与独轮车物理
-PLAYER_DEFAULT_X = 320.0
-PLAYER_MIN_X = 165.0
-PLAYER_MAX_X = 560.0
-PLAYER_HORIZ_ACCEL = 980.0
-PLAYER_HORIZ_RETURN = 340.0
-WHEEL_RADIUS = 22.0
+# 金币与道具系统（每 10 金币生成 1 个随机强化道具）
+COINS_PER_POWERUP = 10
+COIN_SCORE = 50
+POWERUP_PICKUP_SCORE = 150
+HEAL_FULL_BONUS_SCORE = 300
+SPEED_BOOST_DURATION = 6.0
+SHIELD_DURATION = 8.0
+SHIELD_BREAK_INVULN = 1.1
 
-# 跳跃参数（手感爽快，含土狼时间、跳跃缓冲、二段跳）
-GRAVITY = 2550.0
-JUMP_VELOCITY = 840.0
-DOUBLE_JUMP_VELOCITY = 720.0
-BOOST_JUMP_VELOCITY = 980.0
-COYOTE_TIME = 0.11
+# 2D 横版马里奥式平台跳跃物理
+GRAVITY = 1920.0
+FAST_FALL_ACCEL = 1900.0
+MAX_FALL_SPEED = 900.0
+
+MOVE_SPEED = 325.0
+SPEED_BOOST_MULT = 1.42
+GROUND_ACCEL = 2300.0
+GROUND_FRICTION = 1950.0
+AIR_ACCEL = 1550.0
+AIR_DRAG = 380.0
+
+JUMP_VELOCITY = -690.0
+DOUBLE_JUMP_VELOCITY = -625.0
+SPRING_VELOCITY = -980.0
+SPEED_JUMP_MULT = 1.12
+JUMP_CUT_MULT = 0.52  # 松开跳跃键时可变跳跃高度收束
+
+COYOTE_TIME = 0.12
 JUMP_BUFFER_TIME = 0.14
 MAX_JUMPS = 2
+DROP_THROUGH_TIME = 0.22
 
-# 速度与海拔换算（正常游玩约 55~70 秒登顶 100m）
-BASE_SCROLL_SPEED = 355.0
-MAX_SCROLL_SPEED = 495.0
-BRAKE_SPEED_MULT = 0.68
-ACCEL_SPEED_MULT = 1.32
-METERS_PER_PIXEL = 1.0 / 265.0
-BOOST_ALTITUDE_BONUS = 2.5
+# 玩家碰撞盒（对应站在像素独轮车上的小动物）
+PLAYER_W = 34.0
+PLAYER_H = 66.0
+WHEEL_RADIUS = 18.0
 
-# 生命值与无敌帧
-MAX_HP = 3
-INVULN_DURATION = 1.65
-
-# 通用暖色系描边与界面配色
-OUTLINE_DARK = (74, 53, 40)
-CREAM_WHITE = (255, 251, 242)
-CREAM_PANEL = (255, 248, 232)
-GOLD_ACCENT = (255, 198, 66)
-CORAL_RED = (242, 92, 92)
-MINT_GREEN = (98, 206, 152)
-SKY_BLUE = (95, 180, 245)
+# 复古像素界面配色
+OUTLINE_DARK = (43, 27, 14)       # #2B1B0E 头像同款深棕像素描边
+CREAM_WHITE = (255, 250, 232)
+CREAM_PANEL = (252, 241, 206)
+PANEL_SHADOW = (212, 186, 134)
+GOLD_ACCENT = (255, 212, 64)
+COIN_GOLD = (255, 216, 74)
+CORAL_RED = (232, 72, 72)
+MINT_GREEN = (92, 214, 140)
+SKY_BLUE = (92, 148, 252)
+SHIELD_CYAN = (96, 224, 255)
+SPEED_AMBER = (255, 176, 48)
 
 
-def track_surface_y(x: float, lane_f: float) -> float:
-    """计算指定屏幕横坐标 x 与浮点轨道 lane_f（0~2）上的跑道路面 Y 坐标。"""
-    base_y = LANE_BASE_Y[0] + lane_f * LANE_SPACING
-    return base_y + x * SLOPE_DY_PER_PX
+def altitude_from_y(world_y: float) -> float:
+    """将世界 Y 坐标换算为 [0, 100] 米海拔高度。"""
+    meters = (WORLD_START_Y - world_y) / PIXELS_PER_METER
+    return max(0.0, min(MAX_ALTITUDE, meters))
+
+
+def y_from_altitude(altitude_m: float) -> float:
+    """将米制海拔高度换算为世界 Y 坐标。"""
+    return WORLD_START_Y - altitude_m * PIXELS_PER_METER
 
 
 def lerp(a: float, b: float, t: float) -> float:
@@ -69,7 +89,11 @@ def lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
 
 
-def lerp_color(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+def lerp_color(
+    c1: tuple[int, int, int],
+    c2: tuple[int, int, int],
+    t: float,
+) -> tuple[int, int, int]:
     t = max(0.0, min(1.0, t))
     return (
         int(c1[0] + (c2[0] - c1[0]) * t),
@@ -78,63 +102,58 @@ def lerp_color(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> 
     )
 
 
-# 海拔阶段生态定义（0-35m 晴空山麓 -> 35-70m 云海古阶 -> 70-100m 金色天巅）
+# 海拔阶段像素生态配色（0-35m 晴空像素麓 -> 35-70m 云海像素阶 -> 70-100m 星耀黄金巅）
 BIOMES = (
     {
-        "name": "晴空山麓",
+        "name": "晴空像素麓",
         "min_alt": 0.0,
-        "sky_top": (84, 178, 246),
-        "sky_bottom": (222, 245, 255),
-        "sun_color": (255, 236, 150),
-        "far_hill": (140, 198, 178),
-        "mid_hill": (108, 176, 134),
-        "near_hill": (88, 156, 108),
-        "cloud_color": (255, 253, 248),
-        "track_top": (244, 219, 178),
-        "track_side": (196, 156, 110),
-        "track_edge": (255, 238, 206),
+        "sky_top": (84, 146, 250),
+        "sky_mid": (132, 188, 255),
+        "sky_bottom": (196, 232, 255),
+        "far_hill": (84, 168, 120),
+        "near_hill": (54, 142, 86),
+        "hill_hi": (116, 204, 128),
+        "cloud_main": (255, 255, 255),
+        "cloud_shade": (208, 230, 252),
+        "stars_alpha": 0,
     },
     {
-        "name": "云海古阶",
+        "name": "云海像素阶",
         "min_alt": 35.0,
-        "sky_top": (92, 136, 218),
-        "sky_bottom": (226, 218, 248),
-        "sun_color": (255, 224, 178),
-        "far_hill": (146, 158, 208),
-        "mid_hill": (122, 136, 186),
-        "near_hill": (104, 118, 166),
-        "cloud_color": (246, 240, 255),
-        "track_top": (214, 226, 236),
-        "track_side": (142, 160, 182),
-        "track_edge": (238, 246, 252),
+        "sky_top": (76, 98, 188),
+        "sky_mid": (134, 132, 214),
+        "sky_bottom": (218, 194, 240),
+        "far_hill": (110, 114, 176),
+        "near_hill": (82, 86, 146),
+        "hill_hi": (148, 152, 212),
+        "cloud_main": (252, 242, 255),
+        "cloud_shade": (198, 184, 228),
+        "stars_alpha": 90,
     },
     {
-        "name": "金色天巅",
+        "name": "星耀黄金巅",
         "min_alt": 70.0,
-        "sky_top": (242, 150, 96),
-        "sky_bottom": (255, 238, 184),
-        "sun_color": (255, 248, 200),
-        "far_hill": (236, 176, 126),
-        "mid_hill": (218, 146, 102),
-        "near_hill": (190, 118, 86),
-        "cloud_color": (255, 245, 224),
-        "track_top": (255, 234, 176),
-        "track_side": (212, 166, 86),
-        "track_edge": (255, 248, 214),
+        "sky_top": (36, 38, 92),
+        "sky_mid": (92, 68, 138),
+        "sky_bottom": (236, 172, 108),
+        "far_hill": (148, 104, 118),
+        "near_hill": (118, 76, 88),
+        "hill_hi": (244, 192, 110),
+        "cloud_main": (255, 238, 198),
+        "cloud_shade": (216, 168, 126),
+        "stars_alpha": 255,
     },
 )
 
 
 def get_biome_palette(altitude: float) -> dict:
-    """根据当前海拔平滑插值天空、山脉、云朵与跑道配色。"""
+    """根据当前海拔平滑插值像素天空、远山、云层与星光透明度。"""
     alt = max(0.0, min(MAX_ALTITUDE, altitude))
     if alt < 35.0:
-        # 25m~35m 平滑过渡到云海古阶
         t = max(0.0, (alt - 25.0) / 10.0)
         b1, b2 = BIOMES[0], BIOMES[1]
         zone_name = BIOMES[0]["name"]
     elif alt < 70.0:
-        # 60m~70m 平滑过渡到金色天巅
         t = max(0.0, (alt - 60.0) / 10.0)
         b1, b2 = BIOMES[1], BIOMES[2]
         zone_name = BIOMES[1]["name"]
@@ -143,18 +162,17 @@ def get_biome_palette(altitude: float) -> dict:
         b1, b2 = BIOMES[2], BIOMES[2]
         zone_name = BIOMES[2]["name"]
 
-    result = {"name": zone_name}
+    result: dict = {"name": zone_name}
     for key in (
         "sky_top",
+        "sky_mid",
         "sky_bottom",
-        "sun_color",
         "far_hill",
-        "mid_hill",
         "near_hill",
-        "cloud_color",
-        "track_top",
-        "track_side",
-        "track_edge",
+        "hill_hi",
+        "cloud_main",
+        "cloud_shade",
     ):
         result[key] = lerp_color(b1[key], b2[key], t)
+    result["stars_alpha"] = int(lerp(b1["stars_alpha"], b2["stars_alpha"], t))
     return result

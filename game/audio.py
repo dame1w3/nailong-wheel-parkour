@@ -1,4 +1,4 @@
-"""纯代码程序化音效与轻快 Chiptune 背景音乐合成器（无需外部音频文件）。"""
+"""v2.0 纯代码 8-bit Chiptune 音效与背景音乐合成器（无需任何外部音频文件）。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ SAMPLE_RATE = 22050
 
 
 def _pack_wav(samples: list[float], sample_rate: int = SAMPLE_RATE) -> bytes:
-    """将 [-1.0, 1.0] 浮点采样列表打包为标准 16-bit PCM WAV 字节流。"""
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
@@ -29,10 +28,12 @@ def _wave_sample(phase: float, waveform: str) -> float:
         return math.sin(phase)
     if waveform == "square":
         return 1.0 if math.sin(phase) >= 0.0 else -1.0
+    if waveform == "pulse25":
+        frac = (phase / math.tau) % 1.0
+        return 1.0 if frac < 0.25 else -1.0
     if waveform == "triangle":
         return 2.0 / math.pi * math.asin(math.sin(phase))
     if waveform == "noise":
-        # 确定性伪随机噪声，无需外部状态
         x = math.sin(phase * 12.9898) * 43758.5453
         return (x - math.floor(x)) * 2.0 - 1.0
     return math.sin(phase)
@@ -42,9 +43,9 @@ def _synth_sweep(
     duration: float,
     start_freq: float,
     end_freq: float,
-    waveform: str = "triangle",
-    volume: float = 0.4,
-    decay: float = 1.6,
+    waveform: str = "square",
+    volume: float = 0.35,
+    decay: float = 1.5,
 ) -> list[float]:
     n = max(1, int(SAMPLE_RATE * duration))
     samples: list[float] = []
@@ -52,8 +53,8 @@ def _synth_sweep(
     for i in range(n):
         t = i / n
         freq = start_freq + (end_freq - start_freq) * t
-        phase += 2.0 * math.pi * freq / SAMPLE_RATE
-        env = math.pow(1.0 - t, decay) * min(1.0, i / max(1, int(SAMPLE_RATE * 0.008)))
+        phase += math.tau * freq / SAMPLE_RATE
+        env = math.pow(1.0 - t, decay) * min(1.0, i / max(1, int(SAMPLE_RATE * 0.006)))
         samples.append(_wave_sample(phase, waveform) * env * volume)
     return samples
 
@@ -61,10 +62,9 @@ def _synth_sweep(
 def _synth_notes(
     notes: list[tuple[float, float]],
     waveform: str = "square",
-    volume: float = 0.32,
-    harmonics: bool = True,
+    volume: float = 0.30,
+    harmonics: bool = False,
 ) -> list[float]:
-    """根据 (频率Hz, 持续秒数) 列表合成一段旋律音符。"""
     samples: list[float] = []
     for freq, dur in notes:
         n = max(1, int(SAMPLE_RATE * dur))
@@ -73,124 +73,147 @@ def _synth_notes(
             if freq <= 0:
                 samples.append(0.0)
                 continue
-            env = min(1.0, i / max(1, int(SAMPLE_RATE * 0.01))) * math.pow(1.0 - t * 0.85, 1.3)
-            p = 2.0 * math.pi * freq * (i / SAMPLE_RATE)
+            env = min(1.0, i / max(1, int(SAMPLE_RATE * 0.008))) * math.pow(1.0 - t * 0.82, 1.25)
+            p = math.tau * freq * (i / SAMPLE_RATE)
             val = _wave_sample(p, waveform)
             if harmonics:
-                val = 0.72 * val + 0.28 * math.sin(p * 2.0)
+                val = 0.7 * val + 0.3 * _wave_sample(p * 2.0, "triangle")
             samples.append(val * env * volume)
     return samples
 
 
 def generate_sfx_wavs() -> dict[str, bytes]:
-    """生成游戏全部音效的 WAV 字节字典。"""
+    """生成 v2.0 全部 8-bit 像素风格音效 WAV 字节流。"""
     wavs: dict[str, bytes] = {}
 
-    # 跳跃：轻快弹性上扬
-    wavs["jump"] = _pack_wav(_synth_sweep(0.16, 260.0, 620.0, "triangle", 0.45, 1.3))
-
-    # 二段跳：双音星光弹跳
-    dj = _synth_notes([(523.25, 0.06), (783.99, 0.08), (1046.5, 0.09)], "triangle", 0.4)
-    wavs["double_jump"] = _pack_wav(dj)
-
-    # 切轨：柔和嗖声
-    wavs["lane_switch"] = _pack_wav(_synth_sweep(0.09, 380.0, 520.0, "sine", 0.28, 1.8))
-
-    # 收集奶星：清脆双音叮咚
-    wavs["star_pickup"] = _pack_wav(
-        _synth_notes([(880.0, 0.055), (1318.5, 0.11)], "triangle", 0.38)
+    # 跳跃 & 二段跳 & 弹簧弹射
+    wavs["jump"] = _pack_wav(_synth_sweep(0.15, 240.0, 620.0, "pulse25", 0.36, 1.25))
+    wavs["double_jump"] = _pack_wav(
+        _synth_notes([(523.25, 0.05), (783.99, 0.06), (1046.5, 0.09)], "pulse25", 0.34)
     )
+    wavs["spring_bounce"] = _pack_wav(_synth_sweep(0.24, 190.0, 920.0, "square", 0.34, 1.05))
 
-    # 冲刺跳板：元气上升和弦
-    wavs["boost"] = _pack_wav(
-        _synth_notes([(440.0, 0.05), (554.37, 0.05), (659.25, 0.06), (880.0, 0.14)], "square", 0.32)
-    )
+    # 经典马里奥风格双音金币 (B5 -> E6)
+    wavs["coin"] = _pack_wav(_synth_notes([(987.77, 0.055), (1318.51, 0.14)], "square", 0.30))
 
-    # 受伤碰撞：低沉撞击 + 滑稽下行
-    hit_a = _synth_sweep(0.24, 210.0, 68.0, "square", 0.42, 1.1)
-    hit_n = _synth_sweep(0.18, 140.0, 60.0, "noise", 0.28, 2.0)
-    hit = [hit_a[i] + (hit_n[i] if i < len(hit_n) else 0.0) for i in range(len(hit_a))]
-    wavs["hit"] = _pack_wav(hit)
+    # 顶撞 ? 问号砖块
+    wavs["block_bump"] = _pack_wav(_synth_sweep(0.10, 260.0, 120.0, "triangle", 0.45, 1.4))
 
-    # 锤子重击地面：重金属低频冲击
-    slam_a = _synth_sweep(0.26, 130.0, 38.0, "triangle", 0.48, 1.5)
-    slam_n = _synth_sweep(0.20, 90.0, 35.0, "noise", 0.26, 2.2)
-    slam = [slam_a[i] + (slam_n[i] if i < len(slam_n) else 0.0) for i in range(len(slam_a))]
-    wavs["hammer_slam"] = _pack_wav(slam)
-
-    # 里程碑（25m / 50m / 75m）：欢快上行四音
-    wavs["milestone"] = _pack_wav(
+    # 满 10 金币 / 问号砖生成道具
+    wavs["powerup_spawn"] = _pack_wav(
         _synth_notes(
-            [(523.25, 0.08), (659.25, 0.08), (783.99, 0.09), (1046.5, 0.22)],
-            "triangle",
-            0.40,
+            [(392.0, 0.045), (493.88, 0.045), (587.33, 0.045), (783.99, 0.055), (987.77, 0.11)],
+            "pulse25",
+            0.32,
         )
     )
 
-    # 100m 登顶胜利号角
+    # 三大道具拾取专属音效
+    wavs["powerup_speed"] = _pack_wav(
+        _synth_notes(
+            [(523.25, 0.045), (659.25, 0.045), (783.99, 0.045), (1046.5, 0.06), (1318.5, 0.13)],
+            "square",
+            0.30,
+        )
+    )
+    wavs["powerup_heal"] = _pack_wav(
+        _synth_notes(
+            [(523.25, 0.07), (659.25, 0.07), (783.99, 0.08), (1046.5, 0.18)],
+            "triangle",
+            0.40,
+            harmonics=True,
+        )
+    )
+    wavs["powerup_shield"] = _pack_wav(
+        _synth_notes(
+            [(659.25, 0.06), (987.77, 0.06), (1318.5, 0.08), (1567.98, 0.14)],
+            "triangle",
+            0.36,
+        )
+    )
+
+    # 护盾抵挡伤害清脆弹开音
+    wavs["shield_block"] = _pack_wav(
+        _synth_notes([(1174.66, 0.05), (880.0, 0.05), (1567.98, 0.12)], "square", 0.34)
+    )
+
+    # 受伤 / 坠落回档 / 陷阱重锤砸地
+    hit_a = _synth_sweep(0.22, 220.0, 72.0, "square", 0.38, 1.1)
+    hit_n = _synth_sweep(0.16, 150.0, 55.0, "noise", 0.24, 2.0)
+    wavs["hit"] = _pack_wav([hit_a[i] + (hit_n[i] if i < len(hit_n) else 0.0) for i in range(len(hit_a))])
+    wavs["fall_respawn"] = _pack_wav(
+        _synth_notes([(392.0, 0.08), (311.13, 0.09), (261.63, 0.14)], "triangle", 0.36)
+    )
+
+    slam_a = _synth_sweep(0.24, 135.0, 40.0, "triangle", 0.45, 1.4)
+    slam_n = _synth_sweep(0.18, 95.0, 36.0, "noise", 0.24, 2.1)
+    wavs["hammer_slam"] = _pack_wav(
+        [slam_a[i] + (slam_n[i] if i < len(slam_n) else 0.0) for i in range(len(slam_a))]
+    )
+
+    # 检查点旗帜 (25m / 50m / 75m)
+    wavs["checkpoint"] = _pack_wav(
+        _synth_notes(
+            [(523.25, 0.07), (659.25, 0.07), (783.99, 0.07), (1046.5, 0.11), (1318.5, 0.20)],
+            "pulse25",
+            0.32,
+        )
+    )
+
+    # 100m 马里奥旗杆登顶胜利号角
     wavs["victory"] = _pack_wav(
         _synth_notes(
             [
-                (523.25, 0.09),
-                (659.25, 0.09),
-                (783.99, 0.09),
-                (1046.5, 0.14),
+                (392.0, 0.08),
+                (523.25, 0.08),
+                (659.25, 0.08),
                 (783.99, 0.08),
-                (1046.5, 0.12),
-                (1318.5, 0.14),
-                (1567.98, 0.34),
+                (1046.5, 0.10),
+                (1318.5, 0.10),
+                (1567.98, 0.22),
+                (1318.5, 0.12),
+                (1567.98, 0.36),
             ],
-            "triangle",
-            0.42,
+            "pulse25",
+            0.34,
+            harmonics=True,
         )
     )
 
-    # 挑战失败：温柔下行
+    # 挑战失败
     wavs["game_over"] = _pack_wav(
         _synth_notes(
-            [(440.0, 0.14), (392.0, 0.14), (349.23, 0.15), (293.66, 0.32)],
+            [(440.0, 0.14), (392.0, 0.14), (349.23, 0.16), (293.66, 0.32)],
             "triangle",
-            0.35,
+            0.34,
         )
     )
 
     # 菜单交互
-    wavs["ui_select"] = _pack_wav(_synth_sweep(0.06, 520.0, 680.0, "sine", 0.24, 1.6))
-    wavs["ui_confirm"] = _pack_wav(
-        _synth_notes([(587.33, 0.06), (880.0, 0.10)], "triangle", 0.32)
-    )
-
+    wavs["ui_select"] = _pack_wav(_synth_sweep(0.055, 520.0, 720.0, "square", 0.20, 1.6))
+    wavs["ui_confirm"] = _pack_wav(_synth_notes([(587.33, 0.055), (880.0, 0.095)], "pulse25", 0.26))
     return wavs
 
 
 def generate_bgm_wav() -> bytes:
-    """合成一段约 8 秒无缝循环的轻快元气 Chiptune 背景音乐（C大调 132 BPM）。"""
-    bpm = 132.0
-    step = 60.0 / bpm / 2.0  # 八分音符时长 ~0.227s
-    # 32 步主旋律（单位 Hz，0 为休止）
+    """合成约 7.5 秒无缝循环 8-bit 复古平台跳跃 Chiptune 背景音乐（C大调 138 BPM）。"""
+    bpm = 138.0
+    step = 60.0 / bpm / 2.0
     C5, D5, E5, F5, G5, A5, B5, C6 = (
-        523.25,
-        587.33,
-        659.25,
-        698.46,
-        783.99,
-        880.00,
-        987.77,
-        1046.50,
+        523.25, 587.33, 659.25, 698.46, 783.99, 880.00, 987.77, 1046.50
     )
     melody = [
-        C5, E5, G5, E5, A5, G5, E5, 0,
-        F5, A5, C6, A5, G5, E5, D5, 0,
-        C5, E5, G5, C6, B5, A5, G5, E5,
-        F5, G5, A5, G5, E5, D5, C5, 0,
+        E5, E5, 0, E5, 0, C5, E5, 0,
+        G5, 0, 0, 0, D5, 0, 0, 0,
+        C5, 0, E5, G5, A5, F5, G5, 0,
+        E5, C5, D5, B5, C6, 0, G5, 0,
     ]
-    # 对应弹跳低音伴奏
     C3, D3, E3, F3, G3, A3 = 130.81, 146.83, 164.81, 174.61, 196.00, 220.00
     bass = [
-        C3, 0, G3, 0, A3, 0, E3, 0,
-        F3, 0, C3, 0, G3, 0, D3, 0,
-        C3, 0, G3, 0, A3, 0, E3, 0,
-        F3, 0, G3, 0, C3, 0, G3, 0,
+        C3, 0, G3, 0, C3, 0, G3, 0,
+        G3, 0, D3, 0, G3, 0, D3, 0,
+        A3, 0, E3, 0, F3, 0, G3, 0,
+        C3, 0, G3, 0, C3, 0, G3, 0,
     ]
 
     step_samples = int(SAMPLE_RATE * step)
@@ -202,26 +225,23 @@ def generate_bgm_wav() -> bytes:
             t = i / step_samples
             val = 0.0
             if m_freq > 0:
-                env = min(1.0, i / 120.0) * math.pow(1.0 - t * 0.65, 1.2)
-                p = 2.0 * math.pi * m_freq * (i / SAMPLE_RATE)
-                # 柔和方波 + 泛音
-                lead = 0.55 * _wave_sample(p, "triangle") + 0.45 * _wave_sample(p, "square")
-                val += lead * env * 0.16
+                env = min(1.0, i / 100.0) * math.pow(1.0 - t * 0.65, 1.2)
+                p = math.tau * m_freq * (i / SAMPLE_RATE)
+                val += _wave_sample(p, "pulse25") * env * 0.14
             if b_freq > 0:
-                env_b = min(1.0, i / 100.0) * math.pow(1.0 - t * 0.8, 1.4)
-                pb = 2.0 * math.pi * b_freq * (i / SAMPLE_RATE)
-                val += _wave_sample(pb, "triangle") * env_b * 0.20
-            # 轻快节拍点
-            if idx % 2 == 1 and i < int(SAMPLE_RATE * 0.025):
-                env_h = 1.0 - i / max(1, int(SAMPLE_RATE * 0.025))
-                val += _wave_sample(i * 0.9, "noise") * env_h * 0.05
+                env_b = min(1.0, i / 90.0) * math.pow(1.0 - t * 0.78, 1.35)
+                pb = math.tau * b_freq * (i / SAMPLE_RATE)
+                val += _wave_sample(pb, "triangle") * env_b * 0.18
+            if idx % 2 == 1 and i < int(SAMPLE_RATE * 0.022):
+                env_h = 1.0 - i / max(1, int(SAMPLE_RATE * 0.022))
+                val += _wave_sample(i * 0.85, "noise") * env_h * 0.045
             total_samples.append(val)
 
     return _pack_wav(total_samples)
 
 
 class SoundManager:
-    """音效与背景音乐管理器，在无音频硬件或 dummy 驱动下安全降级。"""
+    """8-bit 音效与 BGM 管理器，在无声卡或 dummy 环境下安全静默降级。"""
 
     def __init__(self, enabled: bool = True) -> None:
         self.muted = False
@@ -241,12 +261,11 @@ class SoundManager:
                 pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=1, buffer=512)
             for name, raw in self.sfx_wavs.items():
                 self._sounds[name] = pygame.mixer.Sound(file=io.BytesIO(raw))
-                self._sounds[name].set_volume(0.65)
+                self._sounds[name].set_volume(0.62)
             self._bgm_sound = pygame.mixer.Sound(file=io.BytesIO(self.bgm_wav))
-            self._bgm_sound.set_volume(0.32)
+            self._bgm_sound.set_volume(0.30)
             self.available = True
         except Exception:
-            # 无音频设备或驱动异常时安全降级，绝不崩溃
             self.available = False
 
     def start_bgm(self) -> None:
