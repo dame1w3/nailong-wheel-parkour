@@ -315,12 +315,19 @@ class GameRenderer:
         # 4. 全部 7 类机关
         self._draw_hazards(surface, level, cam_x, cam_y, time_s, view)
 
-        # 5. 主题哥布林（含精英血条）
+        # 5. 主题哥布林（含精英血条与冰霜减速着色）
         for gob in level.goblins:
             if not gob.alive or not gob.rect.colliderect(view):
                 continue
             af = int(gob.anim_time * 6.5) % 2
-            sprite = get_goblin_sprite(level.level_num, gob.tier, anim_frame=af, facing_left=(gob.facing < 0), hurt=(gob.hurt_timer > 0.0))
+            sprite = get_goblin_sprite(
+                level.level_num,
+                gob.tier,
+                anim_frame=af,
+                facing_left=(gob.facing < 0),
+                hurt=(gob.hurt_timer > 0.0),
+                chilled=(gob.chill_timer > 0.0),
+            )
             gx, gy = int(gob.x - cam_x), int(gob.y - cam_y)
             surface.blit(sprite, sprite.get_rect(midbottom=(gx, gy)))
             if gob.max_hp > 1 and gob.hp < gob.max_hp:
@@ -413,7 +420,7 @@ class GameRenderer:
             facing_left=(p.facing < 0), mood=p.mood, invuln_blink=(p.invuln_timer > 0.0),
         )
 
-        # 绘制手持像素武器与挥砍/突刺像素弧光！
+        # 绘制手持专属像素武器与各流派（斩击/长鞭/突刺/双镰/重锤）攻击特效！
         if p.weapon_drawn:
             wid = p.equipped_weapon_id
             wspec = WEAPONS[wid]
@@ -423,20 +430,27 @@ class GameRenderer:
             if p.active_slash is not None:
                 prog = p.active_slash.progress
                 if wspec.style == "thrust":
-                    ext = int(math.sin(prog * math.pi) * 34)
+                    ext = int(math.sin(prog * math.pi) * 38)
                     hand_x += p.facing * ext
+                elif wspec.style == "whip":
+                    ext = int(math.sin(prog * math.pi) * 24)
+                    hand_x += p.facing * ext
+                    angle = (-18 + math.sin(prog * math.pi * 2.0) * 26) * (-p.facing)
+                    w_img = pygame.transform.rotate(w_img, angle)
+                elif wspec.style == "slam":
+                    angle = (-88 + prog * 168) * (-p.facing)
+                    w_img = pygame.transform.rotate(w_img, angle)
+                    hand_x += p.facing * int(8 + prog * 14)
+                    hand_y += int(-10 + prog * 18)
+                elif wspec.style == "twin":
+                    angle = (-65 + prog * 145) * (-p.facing)
+                    w_img = pygame.transform.rotate(w_img, angle)
+                    hand_x += p.facing * 14
                 else:
-                    angle = (-52 + prog * 118) * (-p.facing)
+                    angle = (-56 + prog * 124) * (-p.facing)
                     w_img = pygame.transform.rotate(w_img, angle)
                     hand_x += p.facing * 12
-                # 绘制清晰像素攻击轨迹弧光
-                hr = p.active_slash.hitbox(p.x, p.y)
-                sr = pygame.Rect(int(hr.x - cam_x), int(hr.y - cam_y), hr.w, hr.h)
-                arc_surf = pygame.Surface((sr.w, sr.h), pygame.SRCALPHA)
-                pygame.draw.rect(arc_surf, (*wspec.color, 95), (2, 4, sr.w - 4, sr.h - 8))
-                pygame.draw.rect(arc_surf, (*wspec.accent, 210), (0, 2, sr.w, 6))
-                pygame.draw.rect(arc_surf, (*wspec.color, 220), (0, sr.h - 8, sr.w, 6))
-                surface.blit(arc_surf, sr.topleft)
+                self._draw_weapon_slash_fx(surface, p, wspec, prog, cam_x, cam_y)
             surface.blit(w_img, w_img.get_rect(center=(hand_x, hand_y)))
 
         if p.has_shield:
@@ -449,9 +463,48 @@ class GameRenderer:
             pygame.draw.rect(shield_surf, CREAM_WHITE, (8, 8, 12, 6))
             surface.blit(shield_surf, sr.topleft)
 
+    def _draw_weapon_slash_fx(self, surface: pygame.Surface, player, wspec, prog: float, cam_x: float, cam_y: float) -> None:
+        """为 6 种武器流派绘制专属像素挥砍/鞭击/浪涌突刺/双月刃/重锤震波特效。"""
+        hr = player.active_slash.hitbox(player.x, player.y)
+        sr = pygame.Rect(int(hr.x - cam_x), int(hr.y - cam_y), max(8, hr.w), max(8, hr.h))
+        fx = pygame.Surface((sr.w, sr.h), pygame.SRCALPHA)
+        if wspec.style == "whip":
+            mid_y = sr.h // 2
+            segs = 6
+            for i in range(segs):
+                seg_w = max(4, sr.w // segs)
+                wy = mid_y + int(math.sin(prog * 9.0 + i * 1.1) * 7)
+                pygame.draw.rect(fx, (*wspec.color, 220), (i * seg_w, wy - 4, seg_w + 1, 8))
+                pygame.draw.rect(fx, (*wspec.accent, 235), (i * seg_w, wy - 2, seg_w, 3))
+        elif wspec.style == "thrust":
+            pygame.draw.rect(fx, (*wspec.color, 110), (0, sr.h // 4, sr.w, sr.h // 2))
+            pygame.draw.rect(fx, (*wspec.accent, 235), (0, sr.h // 2 - 4, sr.w, 8))
+            tip_x = sr.w - 14 if player.facing >= 0 else 2
+            pygame.draw.rect(fx, (*wspec.accent, 240), (tip_x, 2, 12, sr.h - 4))
+        elif wspec.style == "twin":
+            pygame.draw.rect(fx, (*wspec.color, 115), (2, 4, sr.w - 4, sr.h // 2 - 4))
+            pygame.draw.rect(fx, (*wspec.accent, 225), (0, 2, sr.w, 6))
+            pygame.draw.rect(fx, (*wspec.color, 130), (2, sr.h // 2 + 2, sr.w - 4, sr.h // 2 - 6))
+            pygame.draw.rect(fx, (*wspec.accent, 225), (0, sr.h - 8, sr.w, 6))
+        elif wspec.style == "slam":
+            pygame.draw.rect(fx, (*wspec.color, 110), (4, 6, sr.w - 8, sr.h - 10))
+            wave_h = max(6, int(10 + prog * 10))
+            pygame.draw.rect(fx, (*wspec.accent, 235), (0, sr.h - wave_h, sr.w, wave_h))
+            pygame.draw.rect(fx, (*wspec.color, 240), (0, sr.h - wave_h - 4, sr.w, 5))
+        else:
+            # slash / cleave (含双金圣剑与烈焰大剑多层弧光)
+            pygame.draw.rect(fx, (*wspec.color, 105), (2, 4, sr.w - 4, sr.h - 8))
+            pygame.draw.rect(fx, (*wspec.accent, 225), (0, 2, sr.w, 7))
+            pygame.draw.rect(fx, (*wspec.color, 230), (0, sr.h - 9, sr.w, 7))
+            if wspec.extra_effect in ("double_gold", "fire_burst"):
+                pygame.draw.rect(fx, (*wspec.accent, 175), (4, sr.h // 2 - 3, sr.w - 8, 6))
+        surface.blit(fx, sr.topleft)
+
     def _draw_projectiles(self, surface: pygame.Surface, engine, cam_x: float, cam_y: float) -> None:
         for fb in engine.fireballs:
-            img = self.combat_atlas.fireball_frames[int(fb.anim_time * 16) % 2]
+            frames_map = self.combat_atlas.skill_frames_right if fb.facing >= 0 else self.combat_atlas.skill_frames_left
+            frames = frames_map.get(fb.skill_id, self.combat_atlas.fireball_frames)
+            img = frames[int(fb.anim_time * 16) % len(frames)]
             surface.blit(img, img.get_rect(center=(int(fb.x - cam_x), int(fb.y - cam_y))))
         for pr in engine.enemy_projectiles:
             surface.blit(self.combat_atlas.stone_ball, self.combat_atlas.stone_ball.get_rect(center=(int(pr.x - cam_x), int(pr.y - cam_y))))

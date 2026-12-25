@@ -410,11 +410,11 @@ def build_level(level_num: int = 1) -> LevelData:
         gx = (left_x + right_x) * 0.5
         lv.goblins.append(Goblin(x=gx, y=y_from_altitude(alt_m), patrol_left=left_x, patrol_right=right_x, tier=tier))
 
-    # 起点平台 (0m) + 新手热身问号砖（金币+首把武器）+ 第一只哥布林教学
+    # 起点平台 (0m) + 新手热身问号砖（金币+专属升级武器）+ 第一只哥布林教学
     add_plat(0, 0, 12, 2, "ground")
     add_coin_arc(3.4, 0, 4, 0.9, 0.45)
     add_qblock(4.8, 0, "coins")
-    add_qblock(6.8, 0, "weapon", theme.featured_weapons[0])
+    add_qblock(6.8, 0, "weapon", "")
     add_goblin(8.2, 0, 3.6)
 
     # 4 大区段共 28 步：每段攀升 25m（25m / 50m / 75m 检查点 + 100m 峰顶旗杆）
@@ -490,9 +490,8 @@ def build_level(level_num: int = 1) -> LevelData:
             lv.checkpoints.append(Checkpoint(altitude_m=cp_alt, x=(cx + 2.4) * T, y=y_from_altitude(alt)))
             add_coin_arc(cx + 4.0, alt, 3, 1.0, 0.5)
             if zone in (0, 1):
-                wid = theme.featured_weapons[weapon_idx % len(theme.featured_weapons)]
                 weapon_idx += 1
-                add_qblock(cx + 5.8, alt, "weapon", wid)
+                add_qblock(cx + 5.8, alt, "weapon", "")
         elif pkind == "crumble":
             add_coin_arc(cx + 0.6, alt, 3, 1.0, 0.6)
         elif pkind.startswith("moving"):

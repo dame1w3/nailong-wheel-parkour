@@ -5,7 +5,7 @@ from __future__ import annotations
 import pygame
 
 from .characters import CHARACTERS, draw_character_on_wheel
-from .combat import WEAPONS
+from .combat import SKILLS, WEAPONS
 from .combat_art import get_combat_atlas
 from .config import (
     COIN_GOLD,
@@ -142,30 +142,31 @@ class UIRenderer:
         self._draw_combat_bar(surface, engine)
 
         # 6. 最底行清晰中文操控提示
-        hint = "WASD/方向键 移动 | Space/W/↑ 跳跃(二段跳回跳) | S/↓ 下穿 | J 火球 | K 拿出/切换武器 | L 武器攻击 | P 暂停 | N 切歌"
+        hint = "WASD/方向键 移动 | Space/W/↑ 跳跃(二段跳回跳) | S/↓ 下穿 | J 专属技能 | K 拿出/切换武器 | L 武器攻击 | P 暂停 | N 切歌"
         _draw_outlined_text(surface, hint, 14, (18, SCREEN_HEIGHT - 24), CREAM_WHITE)
 
     def _draw_combat_bar(self, surface: pygame.Surface, engine) -> None:
         p = engine.player
+        skill = p.skill_spec
         wspec = WEAPONS[p.equipped_weapon_id]
-        bar_rect = pygame.Rect(16, SCREEN_HEIGHT - 84, 574, 52)
+        bar_rect = pygame.Rect(16, SCREEN_HEIGHT - 84, 668, 52)
         draw_pixel_panel(surface, bar_rect, fill=(248, 238, 208), px=3)
         f_k = self.fonts.get(15, bold=True)
 
-        # [J] 火球术状态
+        # [J] 角色专属技能名称、图标与冷却条
         j_ready = p.fireball_cooldown <= 0.0
-        j_box = pygame.Rect(26, bar_rect.y + 8, 128, 36)
+        j_box = pygame.Rect(26, bar_rect.y + 8, 204, 36)
         pygame.draw.rect(surface, OUTLINE_DARK, j_box, 2)
-        pygame.draw.rect(surface, (255, 214, 154) if j_ready else (196, 186, 168), j_box.inflate(-4, -4))
-        fb_icon = pygame.transform.scale(self.combat_atlas.fireball_frames[0], (22, 22))
-        surface.blit(fb_icon, (j_box.x + 6, j_box.y + 7))
-        surface.blit(f_k.render("[J] 火球", False, OUTLINE_DARK), (j_box.x + 32, j_box.y + 4))
-        cd_ratio = 1.0 - min(1.0, p.fireball_cooldown / FIREBALL_COOLDOWN)
-        pygame.draw.rect(surface, OUTLINE_DARK, (j_box.x + 32, j_box.y + 24, 86, 7))
-        pygame.draw.rect(surface, FIRE_ORANGE if j_ready else (142, 134, 124), (j_box.x + 34, j_box.y + 25, int(82 * cd_ratio), 5))
+        pygame.draw.rect(surface, (255, 234, 182) if j_ready else (196, 186, 168), j_box.inflate(-4, -4))
+        sk_icon = self.combat_atlas.skill_icons.get(skill.id, pygame.transform.scale(self.combat_atlas.fireball_frames[0], (22, 22)))
+        surface.blit(sk_icon, (j_box.x + 6, j_box.y + 7))
+        surface.blit(f_k.render(f"[J] {skill.name}", False, OUTLINE_DARK), (j_box.x + 32, j_box.y + 3))
+        cd_ratio = 1.0 - min(1.0, p.fireball_cooldown / max(0.05, skill.cooldown))
+        pygame.draw.rect(surface, OUTLINE_DARK, (j_box.x + 32, j_box.y + 24, 162, 7))
+        pygame.draw.rect(surface, skill.color if j_ready else (142, 134, 124), (j_box.x + 34, j_box.y + 25, int(158 * cd_ratio), 5))
 
-        # [K] 当前武器 + 已拔出/未拔出状态
-        k_box = pygame.Rect(164, bar_rect.y + 8, 272, 36)
+        # [K] 当前角色专属武器 + 已拔出/未拔出状态
+        k_box = pygame.Rect(240, bar_rect.y + 8, 294, 36)
         pygame.draw.rect(surface, OUTLINE_DARK, k_box, 2)
         pygame.draw.rect(surface, (255, 242, 174) if p.weapon_drawn else (228, 220, 198), k_box.inflate(-4, -4))
         surface.blit(self.combat_atlas.weapon_icons[wspec.id], (k_box.x + 6, k_box.y + 6))
@@ -173,14 +174,14 @@ class UIRenderer:
         bag_str = f" ({p.equipped_weapon_idx + 1}/{len(p.weapons)})" if len(p.weapons) > 1 else ""
         surface.blit(f_k.render(f"[K] {wspec.name}{bag_str}", False, OUTLINE_DARK), (k_box.x + 44, k_box.y + 2))
         st_col = (34, 136, 62) if p.weapon_drawn else (156, 78, 42)
-        surface.blit(self.fonts.get(13, bold=True).render(f"状态：{status_str}", False, st_col), (k_box.x + 44, k_box.y + 19))
+        surface.blit(self.fonts.get(13, bold=True).render(f"状态：{status_str} · {wspec.damage}伤害", False, st_col), (k_box.x + 44, k_box.y + 19))
 
         # [L] 攻击按钮指示
-        l_box = pygame.Rect(446, bar_rect.y + 8, 134, 36)
+        l_box = pygame.Rect(544, bar_rect.y + 8, 130, 36)
         pygame.draw.rect(surface, OUTLINE_DARK, l_box, 2)
         pygame.draw.rect(surface, wspec.color if p.weapon_drawn else (196, 188, 174), l_box.inflate(-4, -4))
         l_lbl = "[L] 攻击" if p.weapon_drawn else "[L] 先按K"
-        surface.blit(f_k.render(l_lbl, False, OUTLINE_DARK), (l_box.x + 20, l_box.y + 9))
+        surface.blit(f_k.render(l_lbl, False, OUTLINE_DARK), (l_box.x + 18, l_box.y + 9))
 
     def _draw_active_buff(
         self, surface: pygame.Surface, x: int, y: int, kind: str, label: str, remaining: float, duration: float, color: tuple[int, int, int]
@@ -201,7 +202,7 @@ class UIRenderer:
         _draw_outlined_text(surface, "奶龙独轮车：百米像素攀登", 46, (SCREEN_WIDTH // 2, 106), GOLD_ACCENT, center=True)
         _draw_outlined_text(
             surface,
-            "v3.0 动作战斗与机关版 · 10大主题关卡 · 火球/武器战斗 · 主题哥布林 · 原创Rage-Synth音轨",
+            "v3.1 专属技能武器与顺畅操控版 · 5角色专属技能/神兵 · 10大主题关卡 · 原创Rage-Synth音轨",
             18,
             (SCREEN_WIDTH // 2, 170),
             CREAM_WHITE,
@@ -226,7 +227,7 @@ class UIRenderer:
 
         _draw_outlined_text(
             surface,
-            "WASD/方向键 移动 | Space/W/↑ 跳跃 | J 火球 | K 拿出/切换武器 | L 武器攻击 | N 切歌 | M 静音",
+            "WASD/方向键 移动 | Space/W/↑ 跳跃 | J 专属技能 | K 拿出/切换武器 | L 武器攻击 | N 切歌 | M 静音",
             17,
             (SCREEN_WIDTH // 2, 666),
             CREAM_WHITE,
@@ -234,15 +235,20 @@ class UIRenderer:
         )
 
     def draw_char_select(self, surface: pygame.Surface, engine) -> None:
-        header = pygame.Rect(SCREEN_WIDTH // 2 - 380, 30, 760, 68)
+        header = pygame.Rect(SCREEN_WIDTH // 2 - 400, 18, 800, 56)
         draw_pixel_panel(surface, header, fill=(255, 236, 154))
-        _draw_outlined_text(surface, "选择你的像素伙伴 与 起始关卡 (第 1~10 关)", 30, header.center, GOLD_ACCENT, center=True)
+        _draw_outlined_text(surface, "选择你的像素伙伴（含专属技能与武器）与 起始关卡", 27, header.center, GOLD_ACCENT, center=True)
 
-        card_w, card_h, gap = 216, 304, 24
+        card_w, card_h, gap = 228, 312, 16
         start_x = (SCREEN_WIDTH - (card_w * 5 + gap * 4)) // 2
+        f_kit = self.fonts.get(13, bold=True)
+        f_sub = self.fonts.get(12, bold=False)
         for idx, spec in enumerate(CHARACTERS):
             selected = idx == engine.selected_char_index
-            rect = pygame.Rect(start_x + idx * (card_w + gap), 124, card_w, card_h)
+            skill = SKILLS[spec.skill_id]
+            starter = WEAPONS[spec.starter_weapon_id]
+            upgraded = WEAPONS[spec.upgraded_weapon_id]
+            rect = pygame.Rect(start_x + idx * (card_w + gap), 86, card_w, card_h)
             draw_pixel_panel(
                 surface, rect,
                 fill=(255, 244, 182) if selected else CREAM_PANEL,
@@ -250,39 +256,64 @@ class UIRenderer:
                 px=4 if selected else 3,
             )
             if selected:
-                _draw_outlined_text(surface, "★ 当前选择 ★", 15, (rect.centerx, rect.y + 12), GOLD_ACCENT, midtop=True)
+                _draw_outlined_text(surface, "★ 当前选择 ★", 14, (rect.centerx, rect.y + 8), GOLD_ACCENT, midtop=True)
             draw_character_on_wheel(
-                surface, spec, rect.centerx, rect.y + 196,
+                surface, spec, rect.centerx, rect.y + 174,
                 engine.time * (7.0 if selected else 3.2), engine.time + idx * 0.5,
                 scale=4 if selected else 3, mood="happy" if selected else "normal",
             )
-            _draw_outlined_text(surface, spec.name, 24, (rect.centerx, rect.y + 224), GOLD_ACCENT if selected else CREAM_WHITE, center=True)
-            f_sub = self.fonts.get(14, bold=False)
-            parts = spec.subtitle.split("，") if "，" in spec.subtitle else [spec.subtitle]
-            for li, line in enumerate(parts[:2]):
-                s = f_sub.render(line, False, OUTLINE_DARK)
-                surface.blit(s, (rect.centerx - s.get_width() // 2, rect.y + 250 + li * 19))
+            _draw_outlined_text(surface, spec.name, 22, (rect.centerx, rect.y + 200), GOLD_ACCENT if selected else CREAM_WHITE, center=True)
+
+            s_j = f_kit.render(f"[J] {skill.name}", False, (166, 62, 22))
+            surface.blit(s_j, (rect.centerx - s_j.get_width() // 2, rect.y + 224))
+            s_w1 = f_sub.render(f"[K] 初始：{starter.name}", False, OUTLINE_DARK)
+            surface.blit(s_w1, (rect.centerx - s_w1.get_width() // 2, rect.y + 247))
+            s_w2 = f_kit.render(f"?砖升级：{upgraded.name}", False, (36, 108, 152))
+            surface.blit(s_w2, (rect.centerx - s_w2.get_width() // 2, rect.y + 267))
+            short_sub = spec.subtitle.split("，")[0]
+            s_desc = f_sub.render(short_sub, False, (108, 78, 56))
+            surface.blit(s_desc, (rect.centerx - s_desc.get_width() // 2, rect.y + 289))
+
+        # 当前选中角色的专属技能与武器详情条
+        cur_char = CHARACTERS[engine.selected_char_index % len(CHARACTERS)]
+        cur_skill = SKILLS[cur_char.skill_id]
+        cur_w1 = WEAPONS[cur_char.starter_weapon_id]
+        cur_w2 = WEAPONS[cur_char.upgraded_weapon_id]
+        kit_panel = pygame.Rect(SCREEN_WIDTH // 2 - 560, 408, 1120, 64)
+        draw_pixel_panel(surface, kit_panel, fill=(255, 248, 220), px=3)
+        f_det = self.fonts.get(16, bold=True)
+        line1 = f_det.render(
+            f"【{cur_char.name} 专属技能 [J] {cur_skill.name}】 {cur_skill.short_desc}（伤害 {cur_skill.damage} · 冷却 {cur_skill.cooldown:.2f}s）",
+            False,
+            (168, 54, 24),
+        )
+        line2 = f_det.render(
+            f"【专属武器 [K/L]】 初始：{cur_w1.name}（{cur_w1.damage}伤）  →  ?砖掉落升级：{cur_w2.name}（{cur_w2.damage}伤）",
+            False,
+            OUTLINE_DARK,
+        )
+        surface.blit(line1, (kit_panel.centerx - line1.get_width() // 2, kit_panel.y + 10))
+        surface.blit(line2, (kit_panel.centerx - line2.get_width() // 2, kit_panel.y + 35))
 
         # 底部：1~10 关选择栏 + 操控说明
-        lvl_panel = pygame.Rect(SCREEN_WIDTH // 2 - 470, 452, 940, 142)
+        lvl_panel = pygame.Rect(SCREEN_WIDTH // 2 - 470, 482, 940, 136)
         draw_pixel_panel(surface, lvl_panel, fill=(255, 244, 204), px=3)
         th = get_level_theme(engine.selected_level)
         _draw_outlined_text(
             surface,
             f"◄  起始关卡：第 {th.level_num}/{TOTAL_LEVELS} 关 · {th.name}  ►",
-            25,
-            (lvl_panel.centerx, lvl_panel.y + 28),
+            24,
+            (lvl_panel.centerx, lvl_panel.y + 26),
             GOLD_ACCENT,
             center=True,
         )
-        f_desc = self.fonts.get(17, bold=True)
+        f_desc = self.fonts.get(16, bold=True)
         desc_s = f_desc.render(f"{th.subtitle}  |  守关小怪：{th.goblin_name}", False, OUTLINE_DARK)
-        surface.blit(desc_s, (lvl_panel.centerx - desc_s.get_width() // 2, lvl_panel.y + 56))
+        surface.blit(desc_s, (lvl_panel.centerx - desc_s.get_width() // 2, lvl_panel.y + 52))
 
-        # 10 关快捷数字格
         for n in range(1, TOTAL_LEVELS + 1):
             bx = lvl_panel.centerx - 250 + (n - 1) * 50
-            by = lvl_panel.y + 84
+            by = lvl_panel.y + 82
             cur = n == engine.selected_level
             r = pygame.Rect(bx, by, 42, 28)
             pygame.draw.rect(surface, OUTLINE_DARK, r)
@@ -294,7 +325,7 @@ class UIRenderer:
             surface,
             "←/→ 或 A/D 选角色   ↑/↓/Q/E 或 1~0 选第1~10关   Enter/Space 出发   Esc 返回",
             18,
-            (SCREEN_WIDTH // 2, 626),
+            (SCREEN_WIDTH // 2, 646),
             CREAM_WHITE,
             center=True,
         )

@@ -1,11 +1,15 @@
-"""v3.0 核心游戏引擎：10 关无缝递进、动作战斗状态机、Rage-Synth 多轨音乐与无头冒烟验证。"""
+"""v3.1 核心游戏引擎：Windows IME 防卡顿、WASD/方向键完全等价、5角色专属技能武器与 10 关攀登。"""
 
 from __future__ import annotations
 
+import ctypes
 import os
 import random
+import sys
 import tempfile
 from pathlib import Path
+
+os.environ.setdefault("SDL_IME_SHOW_UI", "0")
 
 import pygame
 
@@ -52,6 +56,90 @@ _DIGIT_TO_LEVEL = {
     pygame.K_1: 1, pygame.K_2: 2, pygame.K_3: 3, pygame.K_4: 4, pygame.K_5: 5,
     pygame.K_6: 6, pygame.K_7: 7, pygame.K_8: 8, pygame.K_9: 9, pygame.K_0: 10,
 }
+
+# 物理扫描码 -> 规范按键码映射（不受键盘布局、大小写或输入法状态影响）
+_SCANCODE_TO_KEY: dict[int, int] = {
+    pygame.KSCAN_W: pygame.K_w,
+    pygame.KSCAN_A: pygame.K_a,
+    pygame.KSCAN_S: pygame.K_s,
+    pygame.KSCAN_D: pygame.K_d,
+    pygame.KSCAN_J: pygame.K_j,
+    pygame.KSCAN_K: pygame.K_k,
+    pygame.KSCAN_L: pygame.K_l,
+    pygame.KSCAN_P: pygame.K_p,
+    pygame.KSCAN_R: pygame.K_r,
+    pygame.KSCAN_C: pygame.K_c,
+    pygame.KSCAN_M: pygame.K_m,
+    pygame.KSCAN_N: pygame.K_n,
+    pygame.KSCAN_Q: pygame.K_q,
+    pygame.KSCAN_E: pygame.K_e,
+    pygame.KSCAN_UP: pygame.K_UP,
+    pygame.KSCAN_DOWN: pygame.K_DOWN,
+    pygame.KSCAN_LEFT: pygame.K_LEFT,
+    pygame.KSCAN_RIGHT: pygame.K_RIGHT,
+    pygame.KSCAN_SPACE: pygame.K_SPACE,
+    pygame.KSCAN_RETURN: pygame.K_RETURN,
+    pygame.KSCAN_KP_ENTER: pygame.K_RETURN,
+    pygame.KSCAN_ESCAPE: pygame.K_ESCAPE,
+    pygame.KSCAN_1: pygame.K_1,
+    pygame.KSCAN_2: pygame.K_2,
+    pygame.KSCAN_3: pygame.K_3,
+    pygame.KSCAN_4: pygame.K_4,
+    pygame.KSCAN_5: pygame.K_5,
+    pygame.KSCAN_6: pygame.K_6,
+    pygame.KSCAN_7: pygame.K_7,
+    pygame.KSCAN_8: pygame.K_8,
+    pygame.KSCAN_9: pygame.K_9,
+    pygame.KSCAN_0: pygame.K_0,
+}
+
+
+def normalize_key(key: int, scancode: int | None = None) -> int:
+    """结合物理 scancode 与 event.key 解析按键，确保字母键在任意输入法下都能准确响应。"""
+    if scancode is not None and scancode in _SCANCODE_TO_KEY:
+        return _SCANCODE_TO_KEY[scancode]
+    return key
+
+
+def _is_key_or_scancode_pressed(keys, key: int, scancode: int) -> bool:
+    """同时检查键码与底层物理扫描码状态，保证 WASD 与方向键 100% 同步响应。"""
+    try:
+        if keys[key]:
+            return True
+    except Exception:
+        pass
+    try:
+        if isinstance(keys, tuple) and 0 <= scancode < len(keys):
+            return bool(tuple.__getitem__(keys, scancode))
+    except Exception:
+        pass
+    return False
+
+
+def disable_windows_ime() -> bool:
+    """
+    禁用 Pygame 窗口文本输入与 Windows 中文输入法上下文 (ImmAssociateContext)，
+    彻底防止中文输入法拦截 WASD 或在按 J/K/L 时弹出候选窗导致游戏假死/暂停。
+    在无头/dummy 驱动或非 Windows 环境下安全跳过，绝不抛出异常。
+    """
+    try:
+        pygame.key.stop_text_input()
+    except Exception:
+        pass
+    if sys.platform != "win32":
+        return False
+    try:
+        wm_info = pygame.display.get_wm_info()
+        hwnd = wm_info.get("window")
+        if not hwnd:
+            return False
+        imm32 = ctypes.windll.imm32
+        imm32.ImmAssociateContext.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        imm32.ImmAssociateContext.restype = ctypes.c_void_p
+        imm32.ImmAssociateContext(ctypes.c_void_p(hwnd), ctypes.c_void_p(0))
+        return True
+    except Exception:
+        return False
 
 
 class GameEngine:
@@ -108,10 +196,45 @@ class GameEngine:
         self.shake_timer = 0.0
         self.shake_intensity = 0.0
 
+        self._held_left_keys: set[int] = set()
+        self._held_right_keys: set[int] = set()
+        self._held_down_keys: set[int] = set()
         self.held_left = False
         self.held_right = False
         self.held_down = False
         self.running = True
+
+    @property
+    def elapsed_time(self) -> float:
+        return self.run_time
+
+    def _clear_held_keys(self) -> None:
+        self._held_left_keys.clear()
+        self._held_right_keys.clear()
+        self._held_down_keys.clear()
+        self.held_left = False
+        self.held_right = False
+        self.held_down = False
+
+    def sync_keyboard_state(self, keys=None) -> None:
+        """桌面循环每帧同步实时键盘状态（兼顾 WASD 与方向键的物理扫描码）。"""
+        if keys is None:
+            try:
+                keys = pygame.key.get_pressed()
+            except Exception:
+                return
+        self.held_left = (
+            _is_key_or_scancode_pressed(keys, pygame.K_LEFT, pygame.KSCAN_LEFT)
+            or _is_key_or_scancode_pressed(keys, pygame.K_a, pygame.KSCAN_A)
+        )
+        self.held_right = (
+            _is_key_or_scancode_pressed(keys, pygame.K_RIGHT, pygame.KSCAN_RIGHT)
+            or _is_key_or_scancode_pressed(keys, pygame.K_d, pygame.KSCAN_D)
+        )
+        self.held_down = (
+            _is_key_or_scancode_pressed(keys, pygame.K_DOWN, pygame.KSCAN_DOWN)
+            or _is_key_or_scancode_pressed(keys, pygame.K_s, pygame.KSCAN_S)
+        )
 
     def start_run(
         self,
@@ -158,10 +281,12 @@ class GameEngine:
         self.fireballs.clear()
         self.enemy_projectiles.clear()
         self.shake_timer = 0.0
-        self.held_left = False
-        self.held_right = False
-        self.held_down = False
+        self._clear_held_keys()
         self.state = "PLAYING"
+        try:
+            pygame.key.stop_text_input()
+        except Exception:
+            pass
         self.sound.start_bgm(theme.bgm_id)
 
     def advance_to_next_level(self) -> None:
@@ -188,7 +313,8 @@ class GameEngine:
         self.state = "LEADERBOARD"
         self.sound.play("ui_select")
 
-    def handle_keydown(self, key: int) -> None:
+    def handle_keydown(self, key: int, scancode: int | None = None) -> None:
+        key = normalize_key(key, scancode)
         if key == pygame.K_m:
             self.sound.toggle_mute()
             return
@@ -251,12 +377,15 @@ class GameEngine:
 
         if self.state == "PLAYING":
             if key in (pygame.K_LEFT, pygame.K_a):
+                self._held_left_keys.add(key)
                 self.held_left = True
             elif key in (pygame.K_RIGHT, pygame.K_d):
+                self._held_right_keys.add(key)
                 self.held_right = True
             elif key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
                 self.player.request_jump()
             elif key in (pygame.K_DOWN, pygame.K_s):
+                self._held_down_keys.add(key)
                 self.held_down = True
                 self.player.request_drop_through()
             elif key == pygame.K_j:
@@ -309,13 +438,17 @@ class GameEngine:
                 self.state = "TITLE"
                 self.sound.play("ui_select")
 
-    def handle_keyup(self, key: int) -> None:
+    def handle_keyup(self, key: int, scancode: int | None = None) -> None:
+        key = normalize_key(key, scancode)
         if key in (pygame.K_LEFT, pygame.K_a):
-            self.held_left = False
+            self._held_left_keys.discard(key)
+            self.held_left = bool(self._held_left_keys)
         elif key in (pygame.K_RIGHT, pygame.K_d):
-            self.held_right = False
+            self._held_right_keys.discard(key)
+            self.held_right = bool(self._held_right_keys)
         elif key in (pygame.K_DOWN, pygame.K_s):
-            self.held_down = False
+            self._held_down_keys.discard(key)
+            self.held_down = bool(self._held_down_keys)
         elif key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w) and self.state == "PLAYING":
             self.player.release_jump()
 
@@ -609,19 +742,32 @@ class GameEngine:
         self.renderer.render(surface, self)
 
     def run_desktop(self) -> None:
+        os.environ.setdefault("SDL_IME_SHOW_UI", "0")
         pygame.init()
         pygame.display.set_caption(WINDOW_TITLE)
         screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+        disable_windows_ime()
         clock = pygame.time.Clock()
+        focus_gained_evt = getattr(pygame, "WINDOWFOCUSGAINED", -1)
         while self.running:
             dt = clock.tick(FPS) / 1000.0
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     self.running = False
+                elif event.type in (pygame.TEXTEDITING, pygame.TEXTINPUT):
+                    # 绝不因输入法事件暂停或卡顿，立即保持关闭文本输入
+                    try:
+                        pygame.key.stop_text_input()
+                    except Exception:
+                        pass
+                elif event.type == focus_gained_evt:
+                    disable_windows_ime()
                 elif event.type == pygame.KEYDOWN:
-                    self.handle_keydown(event.key)
+                    self.handle_keydown(event.key, getattr(event, "scancode", None))
                 elif event.type == pygame.KEYUP:
-                    self.handle_keyup(event.key)
+                    self.handle_keyup(event.key, getattr(event, "scancode", None))
+            if self.state == "PLAYING":
+                self.sync_keyboard_state()
             self.update(dt)
             self.render(screen)
             pygame.display.flip()
@@ -635,6 +781,7 @@ def run_smoke_test() -> int:
     os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
     pygame.init()
     surface = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+    disable_windows_ime()
 
     with tempfile.TemporaryDirectory() as tmpdir:
         lb_path = Path(tmpdir) / "smoke_leaderboard.json"
@@ -648,18 +795,21 @@ def run_smoke_test() -> int:
         assert engine.state == "CHAR_SELECT"
         engine.render(surface)
 
-        # 进入第 1 关，测试 WASD、火球 J、武器 K/L、十金币道具与过关进阶
+        # 进入第 1 关，测试 WASD、专属技能 J、武器 K/L 不暂停、十金币道具与过关进阶
         engine.handle_keydown(pygame.K_RETURN)
         assert engine.state == "PLAYING" and engine.current_level == 1
         assert engine.player.hp == MAX_HP == 7
-        engine.handle_keydown(pygame.K_d)
-        engine.handle_keydown(pygame.K_w)
-        engine.handle_keydown(pygame.K_j)
-        engine.handle_keydown(pygame.K_k)
-        engine.handle_keydown(pygame.K_l)
+        t0 = engine.elapsed_time
+        engine.handle_keydown(pygame.K_d, pygame.KSCAN_D)
+        engine.handle_keydown(pygame.K_w, pygame.KSCAN_W)
+        engine.handle_keydown(pygame.K_j, pygame.KSCAN_J)
+        engine.handle_keydown(pygame.K_k, pygame.KSCAN_K)
+        engine.handle_keydown(pygame.K_l, pygame.KSCAN_L)
+        assert engine.state == "PLAYING"
         for _ in range(12):
             engine.update(1 / 60)
             engine.render(surface)
+        assert engine.state == "PLAYING" and engine.elapsed_time > t0
 
         spawned = engine.add_coins(COINS_PER_POWERUP, engine.player.x, engine.player.y - 40)
         assert spawned is not None

@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 import pygame
 
-from .combat import WEAPONS, MeleeSlash
+from .characters import CHARACTERS
+from .combat import SKILLS, WEAPONS, MeleeSlash, SkillSpec
 from .config import (
     AIR_ACCEL,
     AIR_DRAG,
@@ -114,7 +115,13 @@ class Player:
         keep_weapons: bool = False,
         keep_hp: int | None = None,
     ) -> None:
-        saved_weapons = list(self.weapons) if keep_weapons and hasattr(self, "weapons") else ["hero_sword"]
+        spec = CHARACTERS[self.char_index % len(CHARACTERS)]
+        starter_id = spec.starter_weapon_id
+        if keep_weapons and hasattr(self, "weapons"):
+            valid_saved = [w for w in self.weapons if w in WEAPONS]
+            saved_weapons = valid_saved if valid_saved else [starter_id]
+        else:
+            saved_weapons = [starter_id]
         saved_idx = self.equipped_weapon_idx if keep_weapons and hasattr(self, "equipped_weapon_idx") else 0
         saved_drawn = self.weapon_drawn if keep_weapons and hasattr(self, "weapon_drawn") else False
 
@@ -166,6 +173,11 @@ class Player:
     @property
     def equipped_weapon_id(self) -> str:
         return self.weapons[self.equipped_weapon_idx % len(self.weapons)]
+
+    @property
+    def skill_spec(self) -> SkillSpec:
+        char = CHARACTERS[self.char_index % len(CHARACTERS)]
+        return SKILLS[char.skill_id]
 
     @property
     def mood(self) -> str:
@@ -231,8 +243,8 @@ class Player:
     def can_cast_fireball(self) -> bool:
         return self.fireball_cooldown <= 0.0
 
-    def trigger_fireball_cooldown(self) -> None:
-        self.fireball_cooldown = FIREBALL_COOLDOWN
+    def trigger_fireball_cooldown(self, cooldown: float | None = None) -> None:
+        self.fireball_cooldown = self.skill_spec.cooldown if cooldown is None else cooldown
 
     def start_weapon_attack(self) -> str:
         """按 L 使用手中已拔出武器攻击。返回 'not_drawn' | 'cooldown' | 'ok'。"""

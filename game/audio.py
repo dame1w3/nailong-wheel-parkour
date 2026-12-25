@@ -149,11 +149,38 @@ def generate_sfx_wavs() -> dict[str, bytes]:
     )
     wavs["shield_block"] = _pack_wav(_synth_notes([(1174.66, 0.045), (880.0, 0.045), (1567.98, 0.11)], "square", 0.34))
 
-    # v3.0 战斗音效：火球、武器拔出/挥砍/拾取、哥布林受击/击败/踩头
+    # v3.0 / v3.1 战斗音效：火球、5角色专属技能、武器拔出/挥砍/各流派攻击/拾取、哥布林受击/击败/踩头
     wavs["fireball"] = _pack_wav(
         _mix_add(
             _synth_sweep(0.14, 780.0, 210.0, "rage_saw", 0.28, 1.35),
             _synth_sweep(0.12, 420.0, 110.0, "noise", 0.18, 1.9),
+        )
+    )
+    wavs["skill_cheese"] = _pack_wav(
+        _mix_add(
+            _synth_sweep(0.13, 660.0, 320.0, "pulse25", 0.30, 1.2),
+            _synth_notes([(880.0, 0.04), (1174.66, 0.05)], "triangle", 0.20),
+        )
+    )
+    wavs["skill_bubble"] = _pack_wav(
+        _synth_notes([(523.25, 0.045), (783.99, 0.045), (1046.5, 0.065)], "sine", 0.34)
+    )
+    wavs["skill_dragon"] = _pack_wav(
+        _mix_add(
+            _synth_sweep(0.22, 420.0, 96.0, "rage_saw", 0.36, 1.15, drive=2.2),
+            _synth_sweep(0.18, 280.0, 70.0, "noise", 0.24, 1.5),
+        )
+    )
+    wavs["skill_shuriken"] = _pack_wav(
+        _mix_add(
+            _synth_sweep(0.09, 1480.0, 620.0, "pulse25", 0.26, 1.6),
+            _synth_sweep(0.08, 920.0, 440.0, "noise", 0.14, 2.0),
+        )
+    )
+    wavs["skill_frost"] = _pack_wav(
+        _mix_add(
+            _synth_notes([(1318.5, 0.04), (1760.0, 0.05), (1567.98, 0.07)], "triangle", 0.28),
+            _synth_sweep(0.14, 880.0, 340.0, "sine", 0.22, 1.4),
         )
     )
     wavs["fireball_hit"] = _pack_wav(
@@ -167,6 +194,33 @@ def generate_sfx_wavs() -> dict[str, bytes]:
         _mix_add(
             _synth_sweep(0.12, 920.0, 240.0, "saw", 0.28, 1.5),
             _synth_sweep(0.10, 620.0, 180.0, "noise", 0.20, 1.7),
+        )
+    )
+    wavs["attack_whip"] = _pack_wav(
+        _mix_add(
+            _synth_sweep(0.10, 380.0, 1420.0, "saw", 0.24, 1.1),
+            _synth_sweep(0.08, 1200.0, 260.0, "noise", 0.24, 2.2),
+        )
+    )
+    wavs["attack_thrust"] = _pack_wav(
+        _mix_add(
+            _synth_sweep(0.12, 1180.0, 420.0, "pulse25", 0.28, 1.4),
+            _synth_sweep(0.10, 520.0, 190.0, "sine", 0.22, 1.5),
+        )
+    )
+    wavs["attack_twin"] = _pack_wav(
+        _synth_notes([(1174.66, 0.035), (1567.98, 0.045), (1318.5, 0.04)], "saw", 0.26)
+    )
+    wavs["attack_cleave"] = _pack_wav(
+        _mix_add(
+            _synth_sweep(0.16, 620.0, 140.0, "rage_saw", 0.32, 1.35, drive=1.8),
+            _synth_sweep(0.14, 380.0, 110.0, "noise", 0.22, 1.7),
+        )
+    )
+    wavs["attack_slam"] = _pack_wav(
+        _mix_add(
+            _synth_sweep(0.20, 190.0, 48.0, "sine", 0.44, 1.15, drive=2.6),
+            _synth_sweep(0.14, 260.0, 75.0, "noise", 0.22, 1.8),
         )
     )
     wavs["weapon_pickup"] = _pack_wav(

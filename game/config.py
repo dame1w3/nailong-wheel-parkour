@@ -1,8 +1,8 @@
-"""v3.0 动作战斗与机关版 — 核心常量、流畅跳跃物理参数、战斗数值与海拔生态配色。"""
+"""v3.1 专属技能武器与顺畅操控版 — 核心常量、流畅跳跃物理参数、战斗数值与海拔生态配色。"""
 
 from __future__ import annotations
 
-WINDOW_TITLE = "奶龙独轮车 v3.0：动作战斗与机关版"
+WINDOW_TITLE = "奶龙独轮车 v3.1：专属技能武器与顺畅操控版"
 SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 720
 FPS = 60

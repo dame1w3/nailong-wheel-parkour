@@ -1,9 +1,13 @@
-"""奶龙独轮车：百米爬升跑酷 — 桌面端入口文件。"""
+"""奶龙独轮车 v3.1：专属技能武器与顺畅操控版 — 桌面端入口文件。"""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+
+# 在初始化 Pygame/SDL2 之前禁用 Windows IME 候选窗弹出，避免拦截 WASD/JKL
+os.environ.setdefault("SDL_IME_SHOW_UI", "0")
 
 from game.engine import GameEngine, run_smoke_test
 

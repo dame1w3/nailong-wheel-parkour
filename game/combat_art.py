@@ -7,6 +7,7 @@ from functools import lru_cache
 import pygame
 
 from .config import OUTLINE_DARK, PIXEL_SCALE
+from .kit_art import build_kit_weapon_sprites, build_skill_projectile_sprites
 from .pixel_art import _BRICK_GRID, _GRASS_BRICK_GRID, _STONE_GRID, render_grid
 from .themes import get_level_theme
 
@@ -313,20 +314,28 @@ def get_goblin_sprite(
     anim_frame: int = 0,
     facing_left: bool = True,
     hurt: bool = False,
+    chilled: bool = False,
 ) -> pygame.Surface:
-    """按关卡主题与哥布林阶层生成并缓存像素哥布林精灵。"""
+    """按关卡主题与哥布林阶层生成并缓存像素哥布林精灵（支持受伤/冰霜减速着色）。"""
     th = get_level_theme(level_num)
     if tier == "elite":
         grid = _GOBLIN_ELITE_0 if anim_frame % 2 == 0 else _GOBLIN_ELITE_1
     else:
         grid = _GOBLIN_FOREST_0 if anim_frame % 2 == 0 else _GOBLIN_FOREST_1
 
-    skin = (255, 198, 198) if hurt else th.goblin_skin
-    dark_skin = (224, 118, 118) if hurt else (
-        max(16, th.goblin_skin[0] - 34),
-        max(16, th.goblin_skin[1] - 46),
-        max(16, th.goblin_skin[2] - 28),
-    )
+    if hurt:
+        skin = (255, 198, 198)
+        dark_skin = (224, 118, 118)
+    elif chilled:
+        skin = (138, 224, 255)
+        dark_skin = (78, 162, 222)
+    else:
+        skin = th.goblin_skin
+        dark_skin = (
+            max(16, th.goblin_skin[0] - 34),
+            max(16, th.goblin_skin[1] - 46),
+            max(16, th.goblin_skin[2] - 28),
+        )
     cloth = (210, 186, 118) if tier == "elite" else (112, 78, 52)
     pal = {
         "O": OUTLINE_DARK,
@@ -345,35 +354,12 @@ def get_goblin_sprite(
 
 
 class CombatAtlas:
-    """缓存武器、火球、新机关等全部 v3.0 像素精灵。"""
+    """缓存 10 把角色专属像素武器、5 种技能弹道与新机关等全部像素精灵。"""
 
     def __init__(self) -> None:
         o = OUTLINE_DARK
-        raw_weapons = {
-            "hero_sword": render_grid(
-                _HERO_SWORD_GRID,
-                {"O": o, "w": (246, 250, 255), "b": (176, 196, 224), "g": (248, 206, 72), "h": (146, 88, 48)},
-                3,
-            ),
-            "flame_greatsword": render_grid(
-                _FLAME_GREATSWORD_GRID,
-                {"O": o, "y": (255, 232, 92), "f": (255, 126, 36), "r": (224, 48, 36), "g": (255, 196, 56), "h": (118, 52, 36)},
-                3,
-            ),
-            "frost_axe": render_grid(
-                _FROST_AXE_GRID,
-                {"O": o, "w": (236, 252, 255), "c": (106, 214, 255), "b": (52, 138, 214), "h": (132, 92, 62)},
-                3,
-            ),
-            "thunder_spear": render_grid(
-                _THUNDER_SPEAR_GRID,
-                {"O": o, "w": (255, 255, 232), "y": (255, 228, 68), "c": (92, 236, 255), "b": (124, 152, 196), "h": (98, 74, 52)},
-                3,
-            ),
-        }
-        self.weapons_right = raw_weapons
-        self.weapons_left = {k: pygame.transform.flip(v, True, False) for k, v in raw_weapons.items()}
-        self.weapon_icons = {k: pygame.transform.scale(v, (32, 24)) for k, v in raw_weapons.items()}
+        self.weapons_right, self.weapons_left, self.weapon_icons = build_kit_weapon_sprites()
+        self.skill_frames_right, self.skill_frames_left, self.skill_icons = build_skill_projectile_sprites()
 
         fire_pal = {
             "O": o,

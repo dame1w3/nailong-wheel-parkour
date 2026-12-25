@@ -1,4 +1,4 @@
-"""v3.0 战斗实体：像素武器库、火球投射物、近战挥砍、炮台石弹与三阶段哥布林小怪。"""
+"""v3.1 战斗实体：5 角色专属技能与 10 把专属像素武器、多样化技能弹道、近战挥砍与哥布林。"""
 
 from __future__ import annotations
 
@@ -11,9 +11,130 @@ from .config import (
     FIREBALL_BOUNCE_VY,
     FIREBALL_GRAVITY,
     FIREBALL_SPEED,
+    GOLD_ACCENT,
     ICE_BLUE,
-    THUNDER_YELLOW,
+    SHIELD_CYAN,
 )
+
+
+@dataclass(frozen=True)
+class SkillSpec:
+    id: str
+    name: str
+    short_desc: str
+    damage: int
+    speed: float
+    cooldown: float
+    projectile_count: int
+    gravity: float
+    bounce_vy: float
+    max_bounces: int
+    radius: int
+    life: float
+    blast_radius: float
+    chill_duration: float
+    color: tuple[int, int, int]
+    accent: tuple[int, int, int]
+    sfx_name: str
+
+
+SKILLS: dict[str, SkillSpec] = {
+    "cheese_ball": SkillSpec(
+        id="cheese_ball",
+        name="爆裂芝士球",
+        short_desc="高速弹跳金黄芝士火球，落地爆裂火花",
+        damage=1,
+        speed=590.0,
+        cooldown=0.28,
+        projectile_count=1,
+        gravity=940.0,
+        bounce_vy=-280.0,
+        max_bounces=4,
+        radius=11,
+        life=1.7,
+        blast_radius=36.0,
+        chill_duration=0.0,
+        color=(255, 212, 62),
+        accent=(255, 246, 176),
+        sfx_name="skill_cheese",
+    ),
+    "tidal_bubbles": SkillSpec(
+        id="tidal_bubbles",
+        name="双连潮汐水泡",
+        short_desc="双发弹跳碧蓝水泡散射，命中水花飞溅",
+        damage=1,
+        speed=500.0,
+        cooldown=0.38,
+        projectile_count=2,
+        gravity=740.0,
+        bounce_vy=-260.0,
+        max_bounces=5,
+        radius=11,
+        life=1.9,
+        blast_radius=24.0,
+        chill_duration=0.0,
+        color=(72, 218, 255),
+        accent=(224, 252, 255),
+        sfx_name="skill_bubble",
+    ),
+    "dragon_fireball": SkillSpec(
+        id="dragon_fireball",
+        name="炽炎龙息火球",
+        short_desc="巨型赤炎龙息火球，2伤大范围烈焰爆破",
+        damage=2,
+        speed=510.0,
+        cooldown=0.45,
+        projectile_count=1,
+        gravity=880.0,
+        bounce_vy=-255.0,
+        max_bounces=3,
+        radius=16,
+        life=1.85,
+        blast_radius=76.0,
+        chill_duration=0.0,
+        color=(248, 72, 34),
+        accent=(255, 218, 74),
+        sfx_name="skill_dragon",
+    ),
+    "star_shuriken": SkillSpec(
+        id="star_shuriken",
+        name="疾风星光镖",
+        short_desc="超高速直线粉金星光手里剑，极短冷却",
+        damage=1,
+        speed=770.0,
+        cooldown=0.19,
+        projectile_count=1,
+        gravity=0.0,
+        bounce_vy=0.0,
+        max_bounces=0,
+        radius=11,
+        life=1.3,
+        blast_radius=0.0,
+        chill_duration=0.0,
+        color=(255, 132, 194),
+        accent=(255, 232, 118),
+        sfx_name="skill_shuriken",
+    ),
+    "frost_carrot": SkillSpec(
+        id="frost_carrot",
+        name="极寒胡萝卜飞弹",
+        short_desc="冰霜胡萝卜飞弹，减速冻结并迸发冰晶",
+        damage=1,
+        speed=620.0,
+        cooldown=0.33,
+        projectile_count=1,
+        gravity=160.0,
+        bounce_vy=0.0,
+        max_bounces=0,
+        radius=12,
+        life=1.65,
+        blast_radius=44.0,
+        chill_duration=2.6,
+        color=(112, 224, 255),
+        accent=(255, 152, 68),
+        sfx_name="skill_frost",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -26,67 +147,186 @@ class WeaponSpec:
     cooldown: float
     swing_duration: float
     knockback: float
-    style: str  # "slash" | "cleave" | "thrust"
+    style: str  # "slash" | "whip" | "thrust" | "cleave" | "twin" | "slam"
     color: tuple[int, int, int]
     accent: tuple[int, int, int]
+    owner_id: str = ""
+    upgraded: bool = False
+    chill_duration: float = 0.0
+    extra_effect: str = ""  # "" | "double_gold" | "splash_wave" | "fire_burst" | "star_trail" | "frost_slam"
 
 
 WEAPONS: dict[str, WeaponSpec] = {
-    "hero_sword": WeaponSpec(
-        id="hero_sword",
-        name="勇者铁剑",
+    # 1. 奶鼠专属
+    "cheese_dagger": WeaponSpec(
+        id="cheese_dagger",
+        name="奶酪短剑",
         damage=1,
         reach=58.0,
         height=46.0,
-        cooldown=0.26,
-        swing_duration=0.19,
-        knockback=240.0,
+        cooldown=0.22,
+        swing_duration=0.17,
+        knockback=230.0,
         style="slash",
-        color=(228, 238, 250),
-        accent=(146, 198, 255),
+        color=(255, 220, 82),
+        accent=(255, 250, 192),
+        owner_id="naishu",
+        upgraded=False,
     ),
-    "flame_greatsword": WeaponSpec(
-        id="flame_greatsword",
-        name="烈焰大剑",
+    "golden_cheese_blade": WeaponSpec(
+        id="golden_cheese_blade",
+        name="黄金芝士圣剑",
+        damage=2,
+        reach=84.0,
+        height=58.0,
+        cooldown=0.24,
+        swing_duration=0.20,
+        knockback=305.0,
+        style="slash",
+        color=GOLD_ACCENT,
+        accent=(255, 255, 218),
+        owner_id="naishu",
+        upgraded=True,
+        extra_effect="double_gold",
+    ),
+    # 2. 奶蛙专属
+    "lotus_whip": WeaponSpec(
+        id="lotus_whip",
+        name="荷叶长鞭",
+        damage=1,
+        reach=86.0,
+        height=38.0,
+        cooldown=0.26,
+        swing_duration=0.20,
+        knockback=245.0,
+        style="whip",
+        color=(84, 218, 128),
+        accent=(188, 255, 198),
+        owner_id="naiwa",
+        upgraded=False,
+    ),
+    "jade_trident": WeaponSpec(
+        id="jade_trident",
+        name="碧玉三叉戟",
+        damage=2,
+        reach=108.0,
+        height=42.0,
+        cooldown=0.27,
+        swing_duration=0.21,
+        knockback=300.0,
+        style="thrust",
+        color=SHIELD_CYAN,
+        accent=(126, 248, 192),
+        owner_id="naiwa",
+        upgraded=True,
+        extra_effect="splash_wave",
+    ),
+    # 3. 奶龙专属
+    "dragonbone_broadsword": WeaponSpec(
+        id="dragonbone_broadsword",
+        name="龙骨阔剑",
+        damage=1,
+        reach=68.0,
+        height=52.0,
+        cooldown=0.28,
+        swing_duration=0.21,
+        knockback=280.0,
+        style="cleave",
+        color=(244, 224, 178),
+        accent=(255, 172, 74),
+        owner_id="nailong",
+        upgraded=False,
+    ),
+    "flame_dragon_greatsword": WeaponSpec(
+        id="flame_dragon_greatsword",
+        name="烈焰龙牙大剑",
+        damage=2,
+        reach=90.0,
+        height=64.0,
+        cooldown=0.31,
+        swing_duration=0.24,
+        knockback=340.0,
+        style="cleave",
+        color=FIRE_ORANGE,
+        accent=(255, 228, 92),
+        owner_id="nailong",
+        upgraded=True,
+        extra_effect="fire_burst",
+    ),
+    # 4. 奶猫专属
+    "cat_claw_daggers": WeaponSpec(
+        id="cat_claw_daggers",
+        name="猫爪双刃",
+        damage=1,
+        reach=56.0,
+        height=46.0,
+        cooldown=0.18,
+        swing_duration=0.14,
+        knockback=205.0,
+        style="twin",
+        color=(255, 168, 198),
+        accent=(255, 240, 212),
+        owner_id="naimao",
+        upgraded=False,
+    ),
+    "moonlight_twin_scythes": WeaponSpec(
+        id="moonlight_twin_scythes",
+        name="月光双镰",
         damage=2,
         reach=78.0,
         height=56.0,
-        cooldown=0.33,
-        swing_duration=0.23,
-        knockback=310.0,
-        style="slash",
-        color=FIRE_ORANGE,
-        accent=(255, 224, 88),
+        cooldown=0.20,
+        swing_duration=0.17,
+        knockback=270.0,
+        style="twin",
+        color=(255, 122, 196),
+        accent=(255, 232, 122),
+        owner_id="naimao",
+        upgraded=True,
+        extra_effect="star_trail",
     ),
-    "frost_axe": WeaponSpec(
-        id="frost_axe",
-        name="冰霜战斧",
-        damage=2,
-        reach=68.0,
-        height=58.0,
-        cooldown=0.35,
-        swing_duration=0.24,
-        knockback=390.0,
-        style="cleave",
-        color=ICE_BLUE,
-        accent=(232, 250, 255),
-    ),
-    "thunder_spear": WeaponSpec(
-        id="thunder_spear",
-        name="雷霆长矛",
-        damage=2,
-        reach=98.0,
-        height=36.0,
+    # 5. 奶兔专属
+    "carrot_mallet": WeaponSpec(
+        id="carrot_mallet",
+        name="胡萝卜木槌",
+        damage=1,
+        reach=64.0,
+        height=52.0,
         cooldown=0.29,
-        swing_duration=0.20,
-        knockback=280.0,
-        style="thrust",
-        color=THUNDER_YELLOW,
-        accent=(106, 242, 255),
+        swing_duration=0.22,
+        knockback=350.0,
+        style="slam",
+        color=(255, 146, 56),
+        accent=(116, 224, 118),
+        owner_id="naitu",
+        upgraded=False,
+    ),
+    "starfrost_carrot_hammer": WeaponSpec(
+        id="starfrost_carrot_hammer",
+        name="星霜胡萝卜巨锤",
+        damage=2,
+        reach=86.0,
+        height=64.0,
+        cooldown=0.33,
+        swing_duration=0.25,
+        knockback=450.0,
+        style="slam",
+        color=ICE_BLUE,
+        accent=(255, 188, 108),
+        owner_id="naitu",
+        upgraded=True,
+        chill_duration=2.5,
+        extra_effect="frost_slam",
     ),
 }
 
-DROP_WEAPON_IDS: tuple[str, ...] = ("flame_greatsword", "frost_axe", "thunder_spear")
+DROP_WEAPON_IDS: tuple[str, ...] = (
+    "golden_cheese_blade",
+    "jade_trident",
+    "flame_dragon_greatsword",
+    "moonlight_twin_scythes",
+    "starfrost_carrot_hammer",
+)
 
 
 @dataclass
@@ -114,6 +354,8 @@ class WeaponPickup:
 
 @dataclass
 class Fireball:
+    """角色 J 技能投射物（兼容 5 角色专属弹道、弹跳/直线、冰冻与范围爆破）。"""
+
     x: float
     y: float
     facing: int = 1
@@ -125,6 +367,15 @@ class Fireball:
     max_bounces: int = 4
     alive: bool = True
     anim_time: float = 0.0
+    skill_id: str = "cheese_ball"
+    damage: int = 1
+    gravity: float = FIREBALL_GRAVITY
+    bounce_vy: float = FIREBALL_BOUNCE_VY
+    radius: int = 11
+    blast_radius: float = 0.0
+    chill_duration: float = 0.0
+    color: tuple[int, int, int] = FIRE_ORANGE
+    accent: tuple[int, int, int] = GOLD_ACCENT
 
     def __post_init__(self) -> None:
         if self.vx == 0.0:
@@ -132,10 +383,11 @@ class Fireball:
 
     @property
     def rect(self) -> pygame.Rect:
-        return pygame.Rect(int(self.x - 11), int(self.y - 11), 22, 22)
+        r = self.radius
+        return pygame.Rect(int(self.x - r), int(self.y - r), r * 2, r * 2)
 
     def update(self, dt: float, platforms: list, qblocks: list, world_width: float) -> bool:
-        """推进火球弹跳与墙体碰撞；若发生爆炸返回 True。"""
+        """推进技能弹道、弹跳与墙体碰撞；若发生爆炸/消失返回 True。"""
         if not self.alive:
             return False
         self.anim_time += dt
@@ -145,14 +397,14 @@ class Fireball:
             return True
 
         prev_y = self.y
-        self.vy = min(560.0, self.vy + FIREBALL_GRAVITY * dt)
+        if self.gravity > 0.0:
+            self.vy = min(560.0, self.vy + self.gravity * dt)
         self.x += self.vx * dt
         if self.x < 8.0 or self.x > world_width - 8.0:
             self.alive = False
             return True
 
         f_rect = self.rect
-        # 水平撞击实心墙或问号块爆炸
         for plat in platforms:
             if not plat.is_solid_now or plat.is_oneway:
                 continue
@@ -164,7 +416,6 @@ class Fireball:
                 self.alive = False
                 return True
 
-        # 垂直下落与马里奥式地面弹跳
         self.y += self.vy * dt
         f_rect = self.rect
         if self.vy > 0.0:
@@ -172,9 +423,12 @@ class Fireball:
                 if not plat.is_solid_now:
                     continue
                 pr = plat.rect
-                if f_rect.colliderect(pr) and prev_y <= pr.top + 14.0:
-                    self.y = float(pr.top) - 11.0
-                    self.vy = FIREBALL_BOUNCE_VY
+                if f_rect.colliderect(pr) and prev_y <= pr.top + 16.0:
+                    if self.max_bounces <= 0:
+                        self.alive = False
+                        return True
+                    self.y = float(pr.top) - float(self.radius)
+                    self.vy = self.bounce_vy
                     self.bounces += 1
                     if self.bounces > self.max_bounces:
                         self.alive = False
@@ -182,9 +436,12 @@ class Fireball:
                     break
             for qb in qblocks:
                 qr = qb.rect
-                if f_rect.colliderect(qr) and prev_y <= qr.top + 14.0:
-                    self.y = float(qr.top) - 11.0
-                    self.vy = FIREBALL_BOUNCE_VY
+                if f_rect.colliderect(qr) and prev_y <= qr.top + 16.0:
+                    if self.max_bounces <= 0:
+                        self.alive = False
+                        return True
+                    self.y = float(qr.top) - float(self.radius)
+                    self.vy = self.bounce_vy
                     self.bounces += 1
                     break
         return False
@@ -252,16 +509,17 @@ class EnemyProjectile:
 @dataclass
 class Goblin:
     x: float
-    y: float  # 底部站立 Y
+    y: float
     patrol_left: float
     patrol_right: float
-    tier: str = "forest"  # "forest" (0-35m) | "ruin" (35-70m) | "elite" (70-100m)
+    tier: str = "forest"
     facing: int = -1
     hp: int = 1
     max_hp: int = 1
     speed: float = 78.0
     alive: bool = True
     hurt_timer: float = 0.0
+    chill_timer: float = 0.0
     anim_time: float = 0.0
     knockback_vx: float = 0.0
 
@@ -286,6 +544,10 @@ class Goblin:
         w, h = self.width, self.height
         return pygame.Rect(int(self.x - w * 0.5), int(self.y - h), w, h)
 
+    def apply_chill(self, duration: float) -> None:
+        if duration > 0.0:
+            self.chill_timer = max(self.chill_timer, duration)
+
     def take_hit(self, damage: int = 1, knockback_dir: int = 1, knockback_speed: float = 210.0) -> str:
         if not self.alive:
             return "ignored"
@@ -303,16 +565,17 @@ class Goblin:
         self.anim_time += dt
         if self.hurt_timer > 0.0:
             self.hurt_timer = max(0.0, self.hurt_timer - dt)
+        if self.chill_timer > 0.0:
+            self.chill_timer = max(0.0, self.chill_timer - dt)
 
-        # 击退衰减 + 平台巡逻
+        spd = self.speed * (0.45 if self.chill_timer > 0.0 else 1.0)
         if abs(self.knockback_vx) > 8.0:
             self.x += self.knockback_vx * dt
             self.knockback_vx *= max(0.0, 1.0 - dt * 9.0)
         else:
             self.knockback_vx = 0.0
-            self.x += self.facing * self.speed * dt
+            self.x += self.facing * spd * dt
 
-        # 到达平台边缘自动折返，永不掉下平台
         if self.x <= self.patrol_left:
             self.x = self.patrol_left
             self.facing = 1
@@ -320,7 +583,6 @@ class Goblin:
             self.x = self.patrol_right
             self.facing = -1
 
-        # 撞到实心砖块时自动折返
         g_rect = self.rect
         for sr in solid_rects:
             if sr.bottom <= self.y - 4 and g_rect.colliderect(sr):

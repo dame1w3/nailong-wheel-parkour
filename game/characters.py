@@ -25,6 +25,9 @@ class CharacterSpec:
     nose_color: tuple[int, int, int]
     wheel_hub_color: tuple[int, int, int]
     trail_color: tuple[int, int, int]
+    skill_id: str
+    starter_weapon_id: str
+    upgraded_weapon_id: str
 
 
 CHARACTERS: tuple[CharacterSpec, ...] = (
@@ -41,6 +44,9 @@ CHARACTERS: tuple[CharacterSpec, ...] = (
         nose_color=(242, 181, 167),      # #F2B5A7 粉嫩小鼻头
         wheel_hub_color=(255, 186, 56),
         trail_color=(255, 228, 104),
+        skill_id="cheese_ball",
+        starter_weapon_id="cheese_dagger",
+        upgraded_weapon_id="golden_cheese_blade",
     ),
     CharacterSpec(
         id="naiwa",
@@ -55,6 +61,9 @@ CHARACTERS: tuple[CharacterSpec, ...] = (
         nose_color=(255, 158, 176),
         wheel_hub_color=(86, 212, 134),
         trail_color=(152, 244, 182),
+        skill_id="tidal_bubbles",
+        starter_weapon_id="lotus_whip",
+        upgraded_weapon_id="jade_trident",
     ),
     CharacterSpec(
         id="nailong",
@@ -69,6 +78,9 @@ CHARACTERS: tuple[CharacterSpec, ...] = (
         nose_color=(242, 158, 128),
         wheel_hub_color=(246, 158, 52),
         trail_color=(255, 216, 106),
+        skill_id="dragon_fireball",
+        starter_weapon_id="dragonbone_broadsword",
+        upgraded_weapon_id="flame_dragon_greatsword",
     ),
     CharacterSpec(
         id="naimao",
@@ -83,6 +95,9 @@ CHARACTERS: tuple[CharacterSpec, ...] = (
         nose_color=(242, 138, 152),
         wheel_hub_color=(248, 152, 108),
         trail_color=(255, 214, 178),
+        skill_id="star_shuriken",
+        starter_weapon_id="cat_claw_daggers",
+        upgraded_weapon_id="moonlight_twin_scythes",
     ),
     CharacterSpec(
         id="naitu",
@@ -97,6 +112,9 @@ CHARACTERS: tuple[CharacterSpec, ...] = (
         nose_color=(242, 126, 162),
         wheel_hub_color=(244, 138, 184),
         trail_color=(255, 206, 226),
+        skill_id="frost_carrot",
+        starter_weapon_id="carrot_mallet",
+        upgraded_weapon_id="starfrost_carrot_hammer",
     ),
 )
 

@@ -1,4 +1,4 @@
-"""奶龙独轮车 v3.0：动作战斗与十关机关版 — 完整自动化测试套件。"""
+"""奶龙独轮车 v3.1：专属技能武器与顺畅操控版 — 完整自动化测试套件。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 from game.audio import BGM_TRACKS, SoundManager, generate_bgm_tracks, generate_bgm_wav, generate_sfx_wavs
 from game.characters import CHARACTERS, get_character_sprite
-from game.combat import WEAPONS, EnemyProjectile, Goblin
+from game.combat import SKILLS, WEAPONS, EnemyProjectile, Goblin
 from game.combat_art import get_combat_atlas, get_goblin_sprite, get_themed_tiles
 from game.config import (
     COINS_PER_POWERUP,
@@ -29,7 +29,7 @@ from game.config import (
     SHIELD_DURATION,
     SPEED_BOOST_DURATION,
 )
-from game.engine import GameEngine, run_smoke_test
+from game.engine import GameEngine, disable_windows_ime, normalize_key, run_smoke_test
 from game.fonts import get_font_manager, resolve_chinese_font_path
 from game.leaderboard import LeaderboardManager
 from game.level import Hazard, Platform, PowerUpItem, QuestionBlock, build_level
@@ -60,7 +60,10 @@ def test_five_pixel_characters_and_atlases(tmp_path: Path):
     assert set(atlas.powerups.keys()) == {"speed", "heal", "shield"}
 
     catlas = get_combat_atlas()
+    assert len(WEAPONS) == 10
+    assert len(SKILLS) == 5
     assert set(catlas.weapons_right.keys()) == set(WEAPONS.keys())
+    assert set(catlas.skill_frames_right.keys()) == set(SKILLS.keys())
     assert len(catlas.fireball_frames) == 2
     assert len(catlas.sawblade_frames) == 2
 
@@ -117,6 +120,185 @@ def test_wasd_parity_midair_turn_variable_jump_and_reverse_double_jump(tmp_path:
     assert abs(engine.player.x - safe_x) < 1.0
 
 
+def test_wasd_vs_arrow_full_parity_and_ime_jkl_never_freeze(tmp_path: Path):
+    """验证 WASD 与方向键 100% 物理轨迹一致、scancode 兜底、IME 禁用安全、按 J/K/L 永不暂停/卡死。"""
+    # 1. Windows IME 禁用助手在无头模式下安全执行不抛错
+    assert isinstance(disable_windows_ime(), bool)
+    assert normalize_key(0, pygame.KSCAN_W) == pygame.K_w
+    assert normalize_key(0, pygame.KSCAN_J) == pygame.K_j
+    assert normalize_key(0, pygame.KSCAN_K) == pygame.K_k
+    assert normalize_key(0, pygame.KSCAN_L) == pygame.K_l
+
+    # 2. WASD 与 方向键 逐帧移动/起跳/松手收束/空中转向/快降 100% 等价
+    e_wasd = GameEngine(sound_enabled=False, seed=99, leaderboard_path=tmp_path / "lb_w.json")
+    e_arrow = GameEngine(sound_enabled=False, seed=99, leaderboard_path=tmp_path / "lb_a.json")
+    e_wasd.start_run(char_index=0, level_num=1)
+    e_arrow.start_run(char_index=0, level_num=1)
+    e_wasd.level.goblins.clear()
+    e_arrow.level.goblins.clear()
+
+    # 右跑 -> 起跳 -> 松键可变高度 -> 空中反向左转二段跳 -> 下键快降
+    e_wasd.handle_keydown(pygame.K_d, pygame.KSCAN_D)
+    e_arrow.handle_keydown(pygame.K_RIGHT, pygame.KSCAN_RIGHT)
+    for _ in range(10):
+        e_wasd.update(1 / 60)
+        e_arrow.update(1 / 60)
+    assert e_wasd.player.x == pytest.approx(e_arrow.player.x)
+    assert e_wasd.player.vx == pytest.approx(e_arrow.player.vx)
+
+    e_wasd.handle_keydown(pygame.K_w, pygame.KSCAN_W)
+    e_arrow.handle_keydown(pygame.K_UP, pygame.KSCAN_UP)
+    for _ in range(4):
+        e_wasd.update(1 / 60)
+        e_arrow.update(1 / 60)
+    e_wasd.handle_keyup(pygame.K_w, pygame.KSCAN_W)
+    e_arrow.handle_keyup(pygame.K_UP, pygame.KSCAN_UP)
+    assert e_wasd.player.vy == pytest.approx(e_arrow.player.vy)
+
+    e_wasd.handle_keyup(pygame.K_d, pygame.KSCAN_D)
+    e_arrow.handle_keyup(pygame.K_RIGHT, pygame.KSCAN_RIGHT)
+    e_wasd.handle_keydown(pygame.K_a, pygame.KSCAN_A)
+    e_arrow.handle_keydown(pygame.K_LEFT, pygame.KSCAN_LEFT)
+    e_wasd.handle_keydown(pygame.K_w, pygame.KSCAN_W)
+    e_arrow.handle_keydown(pygame.K_UP, pygame.KSCAN_UP)
+    for _ in range(6):
+        e_wasd.update(1 / 60)
+        e_arrow.update(1 / 60)
+    e_wasd.handle_keydown(pygame.K_s, pygame.KSCAN_S)
+    e_arrow.handle_keydown(pygame.K_DOWN, pygame.KSCAN_DOWN)
+    for _ in range(6):
+        e_wasd.update(1 / 60)
+        e_arrow.update(1 / 60)
+    assert e_wasd.player.x == pytest.approx(e_arrow.player.x)
+    assert e_wasd.player.y == pytest.approx(e_arrow.player.y)
+    assert e_wasd.player.facing == e_arrow.player.facing == -1
+
+    # 单向薄平台下穿：S 与 ↓ 完全等价
+    oneway = Platform(100.0, -120.0, 240.0, 24.0, kind="oneway")
+    for eng, down_key in ((e_wasd, pygame.K_s), (e_arrow, pygame.K_DOWN)):
+        eng.level.platforms.append(oneway)
+        eng.player.x, eng.player.y = 200.0, -120.0
+        eng.player.on_ground = True
+        eng.player.standing_platform = oneway
+        eng.handle_keydown(down_key)
+        assert eng.player.drop_through_timer > 0.0 and eng.player.on_ground is False
+
+    # 双套键同时按下松开其一时仍保持移动，且 sync_keyboard_state 正确同步
+    e_wasd._clear_held_keys()
+    e_wasd.handle_keydown(pygame.K_a)
+    e_wasd.handle_keydown(pygame.K_LEFT)
+    e_wasd.handle_keyup(pygame.K_a)
+    assert e_wasd.held_left is True
+    e_wasd.handle_keyup(pygame.K_LEFT)
+    assert e_wasd.held_left is False
+
+    mock_keys = [False] * 512
+    mock_keys[pygame.KSCAN_D] = True
+    e_wasd.sync_keyboard_state(tuple(mock_keys))
+    assert e_wasd.held_right is True and e_wasd.held_left is False
+
+    # 3. 游戏中连按 J / K / L 绝不会触发暂停或画面冻结（state 始终为 PLAYING 且时间与物理正常推进）
+    e_jkl = GameEngine(sound_enabled=False, seed=101, leaderboard_path=tmp_path / "lb_jkl.json")
+    e_jkl.start_run(char_index=2, level_num=1)
+    e_jkl.level.goblins.clear()
+    e_jkl.handle_keydown(pygame.K_d, pygame.KSCAN_D)
+    t_prev = e_jkl.elapsed_time
+    x_prev = e_jkl.player.x
+    for step in range(30):
+        if step % 3 == 0:
+            e_jkl.handle_keydown(pygame.K_j, pygame.KSCAN_J)
+        elif step % 3 == 1:
+            e_jkl.handle_keydown(pygame.K_k, pygame.KSCAN_K)
+        else:
+            e_jkl.handle_keydown(pygame.K_l, pygame.KSCAN_L)
+        assert e_jkl.state == "PLAYING"
+        e_jkl.update(1 / 60)
+        assert e_jkl.state == "PLAYING"
+        assert e_jkl.elapsed_time > t_prev
+        t_prev = e_jkl.elapsed_time
+    assert e_jkl.player.x > x_prev + 30.0
+
+
+def test_five_characters_unique_skills_and_exclusive_weapons(tmp_path: Path):
+    """验证 5 位角色各自拥有独特的 J 技能与专属初始/?砖升级武器（K 切换 + L 攻击命中哥布林）。"""
+    expected = [
+        ("naishu", "cheese_ball", 1, 1, "cheese_dagger", "golden_cheese_blade"),
+        ("naiwa", "tidal_bubbles", 2, 1, "lotus_whip", "jade_trident"),
+        ("nailong", "dragon_fireball", 1, 2, "dragonbone_broadsword", "flame_dragon_greatsword"),
+        ("naimao", "star_shuriken", 1, 1, "cat_claw_daggers", "moonlight_twin_scythes"),
+        ("naitu", "frost_carrot", 1, 1, "carrot_mallet", "starfrost_carrot_hammer"),
+    ]
+    seen_skills, seen_starters, seen_upgrades = set(), set(), set()
+    surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+
+    for idx, (cid, sid, proj_cnt, sk_dmg, w_start, w_upg) in enumerate(expected):
+        engine = GameEngine(sound_enabled=False, seed=300 + idx, leaderboard_path=tmp_path / f"lb_{cid}.json")
+        engine.start_run(char_index=idx, level_num=1)
+        engine.level.goblins.clear()
+
+        assert CHARACTERS[idx].id == cid
+        assert engine.player.skill_spec.id == sid
+        assert engine.player.equipped_weapon_id == w_start
+        seen_skills.add(sid)
+        seen_starters.add(w_start)
+        seen_upgrades.add(w_upg)
+
+        # J 专属技能释放测试
+        engine.handle_keydown(pygame.K_j)
+        assert engine.state == "PLAYING"
+        assert len(engine.fireballs) == proj_cnt
+        assert all(fb.skill_id == sid and fb.damage == sk_dmg for fb in engine.fireballs)
+        engine.render(surf)
+        if sid == "star_shuriken":
+            assert engine.fireballs[0].gravity == 0.0 and abs(engine.fireballs[0].vx) >= 700.0
+        if sid == "frost_carrot":
+            # 极寒胡萝卜飞弹命中 2 血精英哥布林施加冰霜减速
+            elite = Goblin(x=engine.player.x + 85.0, y=engine.player.y, patrol_left=60.0, patrol_right=500.0, tier="elite")
+            engine.level.goblins.append(elite)
+            for _ in range(18):
+                engine.update(1 / 60)
+            assert elite.hp == 1 and elite.chill_timer > 0.0
+
+        # 顶撞 ? 武器砖掉落该角色专属升级武器，拾取后 K 循环切换、L 攻击击败哥布林
+        engine.fireballs.clear()
+        engine.level.goblins.clear()
+        wqb = QuestionBlock(x=engine.player.x - 24.0, y=engine.player.y - 120.0, reward="weapon", weapon_id="")
+        engine.level.qblocks.append(wqb)
+        engine.player.y = wqb.y + wqb.h + 70.0
+        engine.player.vy = -520.0
+        engine.player.on_ground = False
+        for _ in range(4):
+            engine.update(1 / 60)
+        assert len(engine.level.weapon_pickups) == 1
+        wp = engine.level.weapon_pickups[0]
+        assert wp.weapon_id == w_upg
+
+        engine.player.x, engine.player.y = wp.x, wp.y + 30.0
+        engine.update(1 / 60)
+        assert engine.player.equipped_weapon_id == w_upg
+        assert engine.player.weapon_drawn is True
+        assert any("获得专属武器" in ft.text for ft in engine.floating_texts)
+
+        # K 键循环切换：升级武器 -> 初始武器 -> 升级武器（同步验证渲染无异常）
+        engine.handle_keydown(pygame.K_k)
+        assert engine.player.equipped_weapon_id == w_start and engine.player.weapon_drawn is True
+        engine.handle_keydown(pygame.K_l)
+        engine.render(surf)
+        engine.player.attack_cooldown = 0.0
+        engine.handle_keydown(pygame.K_k)
+        assert engine.player.equipped_weapon_id == w_upg and engine.player.weapon_drawn is True
+
+        # L 键挥舞专属升级武器（2 伤害）一击斩杀 2 血精英哥布林
+        target = Goblin(x=engine.player.x + 42.0, y=engine.player.y, patrol_left=40.0, patrol_right=400.0, tier="elite")
+        engine.level.goblins.append(target)
+        engine.handle_keydown(pygame.K_l)
+        assert engine.state == "PLAYING"
+        assert target.alive is False
+        engine.render(surf)
+
+    assert len(seen_skills) == 5 and len(seen_starters) == 5 and len(seen_upgrades) == 5
+
+
 def test_fireball_weapon_qblock_draw_cycle_and_melee_combat(tmp_path: Path):
     engine = GameEngine(sound_enabled=False, seed=19, leaderboard_path=tmp_path / "lb.json")
     engine.start_run(char_index=2, level_num=1)
@@ -124,12 +306,12 @@ def test_fireball_weapon_qblock_draw_cycle_and_melee_combat(tmp_path: Path):
 
     # 1. 未拔出武器时按 L 提示「先按 K 拿出武器!」
     assert engine.player.weapon_drawn is False
-    assert engine.player.equipped_weapon_id == "hero_sword"
+    assert engine.player.equipped_weapon_id == "dragonbone_broadsword"
     engine.handle_keydown(pygame.K_l)
     assert any("先按 K" in ft.text for ft in engine.floating_texts)
     assert engine.player.active_slash is None
 
-    # 2. 按 K 拿出勇者铁剑，再按 L 挥砍击败近身哥布林并劈碎石弹
+    # 2. 按 K 拿出龙骨阔剑，再按 L 挥砍击败近身哥布林并劈碎石弹
     engine.handle_keydown(pygame.K_k)
     assert engine.player.weapon_drawn is True
     gob1 = Goblin(x=engine.player.x + 36.0, y=engine.player.y, patrol_left=80.0, patrol_right=400.0, tier="forest")
@@ -144,8 +326,8 @@ def test_fireball_weapon_qblock_draw_cycle_and_melee_combat(tmp_path: Path):
     assert engine.goblins_defeated == 1
     assert len(engine.level.coins) > coins_before  # 击败哥布林掉落像素金币
 
-    # 3. 按 J 释放火球术（冷却生效 + 命中击杀哥布林）
-    gob2 = Goblin(x=engine.player.x + 95.0, y=engine.player.y, patrol_left=80.0, patrol_right=500.0, tier="forest")
+    # 3. 按 J 释放炽炎龙息火球（冷却生效 + 2伤命中击杀精英哥布林）
+    gob2 = Goblin(x=engine.player.x + 95.0, y=engine.player.y, patrol_left=80.0, patrol_right=500.0, tier="elite")
     engine.level.goblins.append(gob2)
     engine.handle_keydown(pygame.K_j)
     assert len(engine.fireballs) == 1
@@ -157,8 +339,8 @@ def test_fireball_weapon_qblock_draw_cycle_and_melee_combat(tmp_path: Path):
     assert gob2.alive is False
     assert engine.goblins_defeated == 2
 
-    # 4. 顶撞武器 ? 问号砖掉落新武器，拾取后按 K 循环切换多把武器
-    wqb = QuestionBlock(x=engine.player.x - 24.0, y=engine.player.y - 120.0, reward="weapon", weapon_id="flame_greatsword")
+    # 4. 顶撞武器 ? 问号砖掉落专属烈焰龙牙大剑，拾取后按 K 循环切换两把专属武器
+    wqb = QuestionBlock(x=engine.player.x - 24.0, y=engine.player.y - 120.0, reward="weapon", weapon_id="")
     engine.level.qblocks.append(wqb)
     engine.player.y = wqb.y + wqb.h + 70.0
     engine.player.vy = -520.0
@@ -168,15 +350,14 @@ def test_fireball_weapon_qblock_draw_cycle_and_melee_combat(tmp_path: Path):
     assert wqb.used is True
     assert len(engine.level.weapon_pickups) == 1
 
-    # 拾取烈焰大剑 -> 背包共有 2 把武器 -> 按 K 切回勇者铁剑再切烈焰大剑
     wp = engine.level.weapon_pickups[0]
     engine.player.x, engine.player.y = wp.x, wp.y + 30.0
     engine.update(1 / 60)
-    assert "flame_greatsword" in engine.player.weapons
-    assert engine.player.equipped_weapon_id == "flame_greatsword"
+    assert "flame_dragon_greatsword" in engine.player.weapons
+    assert engine.player.equipped_weapon_id == "flame_dragon_greatsword"
     assert engine.player.weapon_drawn is True
     engine.handle_keydown(pygame.K_k)
-    assert engine.player.equipped_weapon_id == "hero_sword"
+    assert engine.player.equipped_weapon_id == "dragonbone_broadsword"
     assert engine.player.weapon_drawn is True
 
 
@@ -280,10 +461,10 @@ def test_ten_themed_levels_and_progression_flow(tmp_path: Path):
         gs = get_goblin_sprite(n, LEVEL_THEMES[n - 1].goblin_tier)
         assert gs.get_width() >= 36
 
-    # 第 1 关过关 -> STAGE_CLEAR -> 按 Enter 进入第 2 关（保留积分与武器并回复 +2 HP）
+    # 第 1 关过关 -> STAGE_CLEAR -> 按 Enter 进入第 2 关（保留积分与专属武器并回复 +2 HP）
     engine = GameEngine(sound_enabled=False, seed=55, leaderboard_path=tmp_path / "prog_lb.json")
     engine.start_run(char_index=0, level_num=1)
-    engine.player.unlock_weapon("thunder_spear")
+    engine.player.unlock_weapon("golden_cheese_blade")
     engine.player.hp = 4
     engine.score = 600
     engine.player.x = engine.level.flagpole.x
@@ -294,7 +475,7 @@ def test_ten_themed_levels_and_progression_flow(tmp_path: Path):
     engine.handle_keydown(pygame.K_RETURN)
     assert engine.state == "PLAYING"
     assert engine.current_level == 2
-    assert "thunder_spear" in engine.player.weapons
+    assert "golden_cheese_blade" in engine.player.weapons
     assert engine.score >= 1100
     assert engine.player.hp == 6  # 4 + 2 回复
 
