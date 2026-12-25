@@ -1,19 +1,24 @@
-"""v2.0 马里奥式 0m -> 100m 横版攀登关卡构造、平台/机关/道具实体定义。"""
+"""v3.0 十大主题关卡构造器（0m -> 100m）：平台、碎裂砖块、多机关、武器问号砖与主题哥布林。"""
 
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass, field
 
 import pygame
 
+from .combat import Goblin, WeaponPickup
 from .config import (
     CHECKPOINT_ALTITUDES,
+    CRUMBLE_RESPAWN_TIME,
+    CRUMBLE_SHAKE_TIME,
     MAX_ALTITUDE,
     TILE_SIZE,
     WORLD_START_Y,
     y_from_altitude,
 )
+from .themes import TOTAL_LEVELS, get_level_theme
 
 T = TILE_SIZE  # 48px = 1 米
 
@@ -24,7 +29,7 @@ class Platform:
     y: float
     w: float
     h: float
-    kind: str = "ground"  # "ground" | "brick" | "stone" | "oneway" | "moving"
+    kind: str = "ground"  # "ground" | "brick" | "stone" | "oneway" | "moving" | "crumble"
     move_axis: str = ""   # "" | "x" | "y"
     move_range: float = 0.0
     move_speed: float = 0.0
@@ -33,6 +38,8 @@ class Platform:
     base_y: float = 0.0
     dx: float = 0.0
     dy: float = 0.0
+    crumble_state: str = "solid"  # "solid" | "shaking" | "broken"
+    crumble_timer: float = 0.0
 
     def __post_init__(self) -> None:
         self.base_x = self.x
@@ -46,11 +53,37 @@ class Platform:
     def is_oneway(self) -> bool:
         return self.kind == "oneway"
 
-    def update(self, time_s: float) -> None:
+    @property
+    def is_solid_now(self) -> bool:
+        return not (self.kind == "crumble" and self.crumble_state == "broken")
+
+    def trigger_crumble(self) -> bool:
+        if self.kind == "crumble" and self.crumble_state == "solid":
+            self.crumble_state = "shaking"
+            self.crumble_timer = CRUMBLE_SHAKE_TIME
+            return True
+        return False
+
+    def update(self, time_s: float, dt: float = 0.0) -> str:
+        """推进移动平台与碎裂砖块状态；若刚碎裂返回 'crumbled'。"""
+        event = ""
+        if self.kind == "crumble" and dt > 0.0:
+            if self.crumble_state == "shaking":
+                self.crumble_timer -= dt
+                if self.crumble_timer <= 0.0:
+                    self.crumble_state = "broken"
+                    self.crumble_timer = CRUMBLE_RESPAWN_TIME
+                    event = "crumbled"
+            elif self.crumble_state == "broken":
+                self.crumble_timer -= dt
+                if self.crumble_timer <= 0.0:
+                    self.crumble_state = "solid"
+                    self.crumble_timer = 0.0
+
         if not self.move_axis or self.move_range <= 0.0:
             self.dx = 0.0
             self.dy = 0.0
-            return
+            return event
         old_x, old_y = self.x, self.y
         offset = math.sin(time_s * self.move_speed + self.phase) * self.move_range
         if self.move_axis == "x":
@@ -59,6 +92,7 @@ class Platform:
             self.y = self.base_y + offset
         self.dx = self.x - old_x
         self.dy = self.y - old_y
+        return event
 
 
 @dataclass
@@ -67,7 +101,8 @@ class QuestionBlock:
     y: float
     w: float = float(T)
     h: float = float(T)
-    reward: str = "coins"  # "coins" | "powerup"
+    reward: str = "coins"  # "coins" | "powerup" | "weapon"
+    weapon_id: str = ""
     used: bool = False
     bump_offset: float = 0.0
     bump_vel: float = 0.0
@@ -95,7 +130,7 @@ class QuestionBlock:
 @dataclass
 class SpringPad:
     x: float
-    y: float  # 底部对齐平台顶部
+    y: float
     w: float = float(T)
     h: float = 36.0
     compress_timer: float = 0.0
@@ -143,7 +178,6 @@ class PowerUpItem:
     def update(self, dt: float) -> None:
         self.age += dt
         if self.floating:
-            # 轻盈浮空缓落并在目标位置悬停，便于玩家稳稳拾取
             if self.age < 0.36:
                 self.x += self.vx * dt
                 self.y += self.vy * dt
@@ -156,41 +190,50 @@ class PowerUpItem:
 
 @dataclass
 class Hazard:
-    kind: str  # "spike" | "pendulum_hammer" | "smash_hammer"
+    kind: str  # "spike" | "pendulum_hammer" | "smash_hammer" | "flame_jet" | "fire_bar" | "sawblade" | "cannon"
     x: float
     y: float
     w: float = float(T)
     h: float = 32.0
-    # 摆荡锤参数
     arm_len: float = 132.0
     max_angle: float = 1.02
     speed: float = 2.4
     phase: float = 0.0
-    # 重击锤参数
     ceiling_y: float = 0.0
     cycle_period: float = 2.4
+    rail_range: float = 96.0
+    flame_height: float = 104.0
+    direction: int = -1
     timer: float = 0.0
     prev_state: str = "idle"
+    fire_timer: float = 1.8
 
-    def update(self, dt: float) -> bool:
-        """推进机关动画，若重击锤本帧刚砸地则返回 True。"""
+    def update(self, dt: float) -> str:
+        """推进机关状态；返回事件名 ('slam' | 'flame' | 'cannon_fire' | '')。"""
         self.timer += dt
-        slammed = False
         if self.kind == "smash_hammer":
             st = self.smash_state()
-            if st == "impact" and self.prev_state != "impact":
-                slammed = True
+            slammed = st == "impact" and self.prev_state != "impact"
             self.prev_state = st
-        return slammed
+            return "slam" if slammed else ""
+        if self.kind == "flame_jet":
+            st = self.flame_state()
+            erupted = st == "erupt" and self.prev_state != "erupt"
+            self.prev_state = st
+            return "flame" if erupted else ""
+        if self.kind == "cannon":
+            self.fire_timer -= dt
+            if self.fire_timer <= 0.0:
+                self.fire_timer = max(1.6, self.cycle_period)
+                return "cannon_fire"
+        return ""
 
     def pendulum_angle(self) -> float:
         return math.sin(self.timer * self.speed + self.phase) * self.max_angle
 
     def pendulum_head_pos(self) -> tuple[float, float]:
         ang = self.pendulum_angle()
-        hx = self.x + math.sin(ang) * self.arm_len
-        hy = self.y + math.cos(ang) * self.arm_len
-        return hx, hy
+        return self.x + math.sin(ang) * self.arm_len, self.y + math.cos(ang) * self.arm_len
 
     def smash_state(self) -> str:
         p = ((self.timer + self.phase) % self.cycle_period) / self.cycle_period
@@ -205,10 +248,8 @@ class Hazard:
         return "retract"
 
     def smash_head_y(self) -> float:
-        """返回重击锤底部当前 Y 坐标（y 为地面，ceiling_y 为悬停高度）。"""
         p = ((self.timer + self.phase) % self.cycle_period) / self.cycle_period
-        top_y = self.ceiling_y
-        bot_y = self.y
+        top_y, bot_y = self.ceiling_y, self.y
         if p < 0.44:
             return top_y
         if p < 0.68:
@@ -221,21 +262,67 @@ class Hazard:
         t = (p - 0.89) / 0.11
         return bot_y - (bot_y - top_y) * t
 
+    def flame_state(self) -> str:
+        p = ((self.timer + self.phase) % self.cycle_period) / self.cycle_period
+        if p < 0.46:
+            return "idle"
+        if p < 0.68:
+            return "warn"
+        if p < 0.92:
+            return "erupt"
+        return "cool"
+
+    def fire_bar_orbs(self) -> list[tuple[float, float]]:
+        ang = self.timer * self.speed + self.phase
+        orbs: list[tuple[float, float]] = []
+        for i in range(1, 5):
+            dist = (self.arm_len * i) / 4.0
+            orbs.append((self.x + math.cos(ang) * dist, self.y + math.sin(ang) * dist))
+        return orbs
+
+    def saw_pos(self) -> tuple[float, float]:
+        sx = self.x + math.sin(self.timer * self.speed + self.phase) * self.rail_range
+        return sx, self.y - 16.0
+
     def hitbox(self) -> pygame.Rect:
         if self.kind == "spike":
-            # 略微内缩给玩家留出舒适容错
             return pygame.Rect(int(self.x + 8), int(self.y - self.h + 8), int(self.w - 16), int(self.h - 8))
         if self.kind == "pendulum_hammer":
             hx, hy = self.pendulum_head_pos()
             return pygame.Rect(int(hx - 20), int(hy - 12), 40, 24)
-        # smash_hammer
-        hy = self.smash_head_y()
-        return pygame.Rect(int(self.x - 22), int(hy - 24), 44, 24)
+        if self.kind == "smash_hammer":
+            hy = self.smash_head_y()
+            return pygame.Rect(int(self.x - 22), int(hy - 24), 44, 24)
+        if self.kind == "flame_jet":
+            fh = int(self.flame_height)
+            return pygame.Rect(int(self.x + 10), int(self.y - 22 - fh), int(self.w - 20), fh)
+        if self.kind == "sawblade":
+            sx, sy = self.saw_pos()
+            return pygame.Rect(int(sx - 15), int(sy - 15), 30, 30)
+        if self.kind == "fire_bar":
+            orbs = self.fire_bar_orbs()
+            ox, oy = orbs[-1]
+            return pygame.Rect(int(ox - 10), int(oy - 10), 20, 20)
+        return pygame.Rect(int(self.x), int(self.y - 34), 44, 34)
 
     def is_lethal_now(self) -> bool:
         if self.kind == "smash_hammer":
             return self.smash_state() in ("slam", "impact")
+        if self.kind == "flame_jet":
+            return self.flame_state() == "erupt"
+        if self.kind == "cannon":
+            return False
         return True
+
+    def collides_rect(self, target: pygame.Rect) -> bool:
+        if not self.is_lethal_now():
+            return False
+        if self.kind == "fire_bar":
+            for ox, oy in self.fire_bar_orbs():
+                if target.colliderect(pygame.Rect(int(ox - 9), int(oy - 9), 18, 18)):
+                    return True
+            return False
+        return target.colliderect(self.hitbox())
 
 
 @dataclass
@@ -269,201 +356,257 @@ class Flagpole:
 
 @dataclass
 class LevelData:
+    level_num: int = 1
     platforms: list[Platform] = field(default_factory=list)
     qblocks: list[QuestionBlock] = field(default_factory=list)
     springs: list[SpringPad] = field(default_factory=list)
     coins: list[Coin] = field(default_factory=list)
     powerups: list[PowerUpItem] = field(default_factory=list)
+    weapon_pickups: list[WeaponPickup] = field(default_factory=list)
     hazards: list[Hazard] = field(default_factory=list)
+    goblins: list[Goblin] = field(default_factory=list)
     checkpoints: list[Checkpoint] = field(default_factory=list)
     flagpole: Flagpole = field(default_factory=lambda: Flagpole(x=0.0, base_y=y_from_altitude(MAX_ALTITUDE)))
     spawn_x: float = 140.0
     spawn_y: float = WORLD_START_Y
-    world_width: float = 9600.0
+    world_width: float = 8200.0
 
 
-def build_level() -> LevelData:
+def build_level(level_num: int = 1) -> LevelData:
     """
-    构建完整 0m -> 100m 马里奥式像素爬升关卡：
-    4 个主题爬升阶段、3 处检查点（25m / 50m / 75m）、100m 峰顶旗杆与像素城堡。
-    每步高低差严格控制在 2~4 格内，确保单跳/二段跳/弹簧 100% 流畅可达。
+    数据驱动构建第 1~10 关的 0m -> 100m 完整攀登关卡：
+    - 每关约 28~32 步流畅攀登（单局约 30~45 秒），严格保证 100% 可通；
+    - 含 25m / 50m / 75m 检查点、100m 旗杆城堡、武器问号砖、多种机关与三海拔段哥布林。
     """
-    lv = LevelData()
+    level_num = max(1, min(TOTAL_LEVELS, level_num))
+    theme = get_level_theme(level_num)
+    rng = random.Random(1000 + level_num * 137)
+    lv = LevelData(level_num=level_num)
+    speed_scale = 1.0 + (level_num - 1) * 0.045
 
     def add_plat(tx: float, alt_m: float, w_tiles: int, h_tiles: int = 1, kind: str = "ground", **kw) -> Platform:
         p = Platform(tx * T, y_from_altitude(alt_m), w_tiles * T, h_tiles * T, kind=kind, **kw)
         lv.platforms.append(p)
         return p
 
-    def add_coin_arc(tx_start: float, alt_m: float, count: int, step_tx: float = 0.9, arc_h: float = 0.7) -> None:
+    def add_coin_arc(tx_start: float, alt_m: float, count: int, step_tx: float = 0.9, arc_h: float = 0.65) -> None:
         for i in range(count):
             t_norm = i / max(1, count - 1)
             lift = math.sin(t_norm * math.pi) * arc_h
-            lv.coins.append(
-                Coin(
-                    x=(tx_start + i * step_tx) * T,
-                    y=y_from_altitude(alt_m + 1.1 + lift),
-                    bob_phase=i * 0.55,
-                )
-            )
+            lv.coins.append(Coin(x=(tx_start + i * step_tx) * T, y=y_from_altitude(alt_m + 1.1 + lift), bob_phase=i * 0.55))
 
-    def add_qblock(tx: float, alt_m: float, reward: str = "coins") -> None:
-        lv.qblocks.append(QuestionBlock(tx * T, y_from_altitude(alt_m + 3.2), reward=reward))
+    def add_qblock(tx: float, alt_m: float, reward: str = "coins", weapon_id: str = "") -> None:
+        lv.qblocks.append(QuestionBlock(tx * T, y_from_altitude(alt_m + 3.1), reward=reward, weapon_id=weapon_id))
 
-    def add_spike(tx: float, alt_m: float) -> None:
-        lv.hazards.append(Hazard(kind="spike", x=tx * T, y=y_from_altitude(alt_m)))
+    def add_goblin(plat_tx: float, alt_m: float, w_tiles: int) -> None:
+        tier = "forest" if alt_m < 35.0 else ("ruin" if alt_m < 70.0 else "elite")
+        if theme.goblin_tier == "elite" and alt_m >= 50.0:
+            tier = "elite"
+        margin = 0.75 * T
+        left_x = plat_tx * T + margin
+        right_x = (plat_tx + w_tiles) * T - margin
+        if right_x <= left_x + 24.0:
+            return
+        gx = (left_x + right_x) * 0.5
+        lv.goblins.append(Goblin(x=gx, y=y_from_altitude(alt_m), patrol_left=left_x, patrol_right=right_x, tier=tier))
 
-    def add_spring(tx: float, alt_m: float) -> None:
-        lv.springs.append(SpringPad(x=tx * T, y=y_from_altitude(alt_m)))
+    # 起点平台 (0m) + 新手热身问号砖（金币+首把武器）+ 第一只哥布林教学
+    add_plat(0, 0, 12, 2, "ground")
+    add_coin_arc(3.4, 0, 4, 0.9, 0.45)
+    add_qblock(4.8, 0, "coins")
+    add_qblock(6.8, 0, "weapon", theme.featured_weapons[0])
+    add_goblin(8.2, 0, 3.6)
 
-    def add_pendulum(tx: float, alt_m: float, arm_tiles: float = 2.7, speed: float = 2.2, phase: float = 0.0) -> None:
-        lv.hazards.append(
-            Hazard(
-                kind="pendulum_hammer",
-                x=tx * T,
-                y=y_from_altitude(alt_m + arm_tiles + 1.1),
-                arm_len=arm_tiles * T,
-                speed=speed,
-                phase=phase,
-            )
-        )
-
-    def add_smash(tx: float, alt_m: float, period: float = 2.5, phase: float = 0.0) -> None:
-        lv.hazards.append(
-            Hazard(
-                kind="smash_hammer",
-                x=tx * T,
-                y=y_from_altitude(alt_m),
-                ceiling_y=y_from_altitude(alt_m + 3.8),
-                cycle_period=period,
-                phase=phase,
-            )
-        )
-
-    # 起点草地平台 (0m)
-    add_plat(0, 0, 10, 2, "ground")
-    add_coin_arc(4.0, 0, 4, 0.9, 0.5)
-    add_qblock(6.5, 0, "coins")
-
-    # 沿 0m -> 100m 逐段编排 4 大主题区，每段固定攀升 25m
-    cx = 11.0
+    # 4 大区段共 28 步：每段攀升 25m（25m / 50m / 75m 检查点 + 100m 峰顶旗杆）
+    cx = 13.2
     alt = 0.0
-    cp_iter = iter(CHECKPOINT_ALTITUDES)
-    next_cp = next(cp_iter, None)
+    weapon_idx = 1
+    goblin_budget = theme.goblin_count
 
-    # 精心编排的马里奥式攀登节奏序列（每步 (dx_tiles, d_alt_m, width_tiles, kind, feature)）
-    segments: list[tuple[float, float, int, str, str]] = [
-        # --- 区域 1: 0m -> 25m 晴空像素麓 ---
-        (1.5, 2.0, 5, "ground", "coins_q"),
-        (1.8, 2.0, 6, "brick", "spike_mid"),
-        (1.8, 2.5, 5, "stone", "coins_arc"),
-        (1.5, 2.0, 6, "ground", "q_powerup"),
-        (1.5, 0.0, 4, "brick", "spring_jump"),
-        (2.0, 4.0, 6, "ground", "spike_coins"),
-        (1.8, 2.5, 5, "oneway", "coins_arc"),
-        (1.6, 2.5, 6, "brick", "coins_q"),
-        (1.8, 2.5, 5, "stone", "spike_mid"),
-        (1.6, 2.5, 5, "ground", "coins_arc"),
-        (1.5, 2.5, 8, "ground", "checkpoint_25"),
-        # --- 区域 2: 25m -> 50m 云海像素阶（下段：移动平台 + 摆荡锤） ---
-        (1.8, 2.0, 5, "brick", "coins_q"),
-        (2.2, 2.0, 4, "moving_x", "coins_arc"),
-        (2.2, 2.5, 6, "stone", "pendulum"),
-        (1.8, 2.5, 5, "oneway", "coins_q"),
-        (1.8, 2.0, 6, "brick", "spike_coins"),
-        (2.0, 2.5, 4, "moving_y", "coins_arc"),
-        (2.0, 2.5, 6, "stone", "pendulum_q"),
-        (1.6, 2.0, 4, "brick", "spring_jump"),
-        (2.0, 4.5, 6, "ground", "spike_mid"),
-        (1.6, 2.5, 8, "stone", "checkpoint_50"),
-        # --- 区域 3: 50m -> 75m 云海像素阶（上段：重击锤 + 弹簧塔） ---
-        (1.8, 2.5, 6, "stone", "smash"),
-        (1.8, 2.5, 5, "oneway", "coins_arc"),
-        (1.8, 2.0, 6, "brick", "q_powerup"),
-        (2.0, 2.5, 4, "moving_x", "coins_arc"),
-        (2.0, 2.5, 6, "stone", "smash_coins"),
-        (1.5, 2.0, 4, "brick", "spring_jump"),
-        (2.0, 4.0, 6, "stone", "pendulum"),
-        (1.8, 2.5, 5, "oneway", "coins_q"),
-        (1.8, 2.0, 6, "brick", "spike_coins"),
-        (1.6, 2.5, 8, "stone", "checkpoint_75"),
-        # --- 区域 4: 75m -> 100m 星耀黄金巅（终极冲顶 + 旗杆城堡） ---
-        (1.8, 2.5, 6, "stone", "smash"),
-        (2.0, 2.5, 4, "moving_x", "coins_arc"),
-        (2.0, 2.5, 6, "brick", "pendulum_q"),
-        (1.6, 2.0, 4, "stone", "spring_jump"),
-        (2.0, 4.0, 6, "stone", "spike_coins"),
-        (2.0, 2.5, 4, "moving_y", "coins_arc"),
-        (2.0, 2.5, 6, "brick", "smash_coins"),
-        (1.6, 2.0, 5, "stone", "q_powerup"),
-        (1.6, 2.0, 4, "stone", "coins_arc"),
-        (1.5, 2.5, 14, "ground", "summit_100"),
-    ]
+    # 保证基础与特色机关池均衡出现
+    guaranteed = ["spike", "crumble", "flame_jet", "sawblade", "pendulum", "smash"]
+    if level_num >= 4:
+        guaranteed.extend(["fire_bar", "cannon"])
+    pool = list(theme.hazards_pool)
 
-    for idx, (dx, d_alt, w_t, pkind, feat) in enumerate(segments):
+    for step in range(28):
+        zone = step // 7  # 0..3
+        is_cp = step in (6, 13, 20)
+        is_summit = step == 27
+
+        dx = 1.55 + (0.25 if step % 3 == 1 else 0.0)
+        if is_summit:
+            d_alt = MAX_ALTITUDE - alt
+        elif is_cp:
+            target_cp = CHECKPOINT_ALTITUDES[zone]
+            d_alt = max(2.0, target_cp - alt)
+        else:
+            rem_steps = (6 - (step % 7)) if zone < 3 else (27 - step)
+            target = CHECKPOINT_ALTITUDES[zone] if zone < 3 else MAX_ALTITUDE
+            ideal = (target - alt) / max(1, rem_steps + 1)
+            d_alt = max(2.0, min(3.8, round(ideal * 2.0) / 2.0))
+
         cx += dx
         alt = min(MAX_ALTITUDE, alt + d_alt)
-        if feat == "checkpoint_25":
-            alt = 25.0
-        elif feat == "checkpoint_50":
-            alt = 50.0
-        elif feat == "checkpoint_75":
-            alt = 75.0
-        elif feat == "summit_100":
+        if is_cp:
+            alt = float(CHECKPOINT_ALTITUDES[zone])
+        elif is_summit:
             alt = MAX_ALTITUDE
 
-        # 创建平台
-        if pkind == "moving_x":
-            add_plat(cx, alt, w_t, 1, "moving", move_axis="x", move_range=1.6 * T, move_speed=1.7, phase=idx * 0.9)
-        elif pkind == "moving_y":
-            add_plat(cx, alt, w_t, 1, "moving", move_axis="y", move_range=1.2 * T, move_speed=1.9, phase=idx * 1.1)
-        elif pkind == "oneway":
-            add_plat(cx, alt, w_t, 1, "oneway")
+        # 决定平台类型与宽度
+        if is_summit:
+            w_t, pkind = 14, "ground"
+        elif is_cp:
+            w_t, pkind = 8, ("ground" if zone == 0 else "stone")
+        elif step in (4, 15, 23):
+            w_t, pkind = 4, "moving_x" if step != 15 else "moving_y"
+        elif step in (3, 10, 18, 24) and ("crumble" in pool or step in (3, 18)):
+            w_t, pkind = 4, "crumble"
+        elif step in (2, 11, 19):
+            w_t, pkind = 5, "oneway"
         else:
-            h_t = 2 if pkind == "ground" else 1
-            add_plat(cx, alt, w_t, h_t, pkind)
+            w_t = rng.choice((5, 6, 6))
+            pkind = rng.choice(("ground", "brick", "stone")) if zone == 0 else rng.choice(("brick", "stone"))
 
-        # 布置金币、问号砖、弹簧、陷阱与检查点
-        if feat == "coins_arc":
-            add_coin_arc(cx + 0.8, alt, min(4, w_t), 0.95, 0.7)
-        elif feat == "coins_q":
-            add_coin_arc(cx + 0.7, alt, 3, 1.0, 0.4)
-            add_qblock(cx + w_t * 0.5 - 0.5, alt, "coins")
-        elif feat == "q_powerup":
-            add_qblock(cx + w_t * 0.5 - 0.5, alt, "powerup")
-            add_coin_arc(cx + 0.8, alt, 3, 1.6, 0.5)
-        elif feat == "spike_mid":
-            add_spike(cx + w_t * 0.5 - 0.5, alt)
-            add_coin_arc(cx + w_t * 0.5 - 1.1, alt + 1.0, 3, 1.1, 0.7)
-        elif feat == "spike_coins":
-            add_spike(cx + 2.0, alt)
-            add_coin_arc(cx + 1.2, alt + 1.1, 4, 1.0, 0.8)
-        elif feat == "spring_jump":
-            add_spring(cx + w_t - 1.5, alt)
-            add_coin_arc(cx + w_t - 0.5, alt + 1.8, 3, 0.8, 1.2)
-        elif feat == "pendulum":
-            add_pendulum(cx + w_t * 0.5, alt, speed=2.1 + idx * 0.03, phase=idx * 0.7)
-            add_coin_arc(cx + 1.0, alt, 4, 1.1, 0.5)
-        elif feat == "pendulum_q":
-            add_pendulum(cx + w_t * 0.5, alt, speed=2.25, phase=idx * 0.9)
-            add_qblock(cx + 1.0, alt, "coins")
-        elif feat == "smash":
-            add_smash(cx + w_t * 0.5, alt, period=2.45, phase=idx * 0.6)
-            add_coin_arc(cx + 0.8, alt, 3, 1.5, 0.5)
-        elif feat == "smash_coins":
-            add_smash(cx + w_t * 0.5, alt, period=2.25, phase=idx * 0.8)
-            add_coin_arc(cx + 0.7, alt, 4, 1.2, 0.7)
-            add_qblock(cx + w_t - 1.5, alt, "coins")
-        elif feat.startswith("checkpoint_") and next_cp is not None:
-            lv.checkpoints.append(Checkpoint(altitude_m=next_cp, x=(cx + 2.5) * T, y=y_from_altitude(alt)))
-            add_coin_arc(cx + 4.0, alt, 3, 1.0, 0.5)
-            next_cp = next(cp_iter, None)
-        elif feat == "summit_100":
-            # 100m 峰顶马里奥旗杆与像素城堡！
-            pole_x = (cx + 4.5) * T
-            castle_x = (cx + 9.2) * T
+        # 生成平台
+        if pkind == "moving_x":
+            add_plat(cx, alt, w_t, 1, "moving", move_axis="x", move_range=1.5 * T, move_speed=1.65 * speed_scale, phase=step * 0.8)
+        elif pkind == "moving_y":
+            add_plat(cx, alt, w_t, 1, "moving", move_axis="y", move_range=1.1 * T, move_speed=1.8 * speed_scale, phase=step * 1.1)
+        elif pkind in ("oneway", "crumble"):
+            add_plat(cx, alt, w_t, 1, pkind)
+        else:
+            add_plat(cx, alt, w_t, 2 if pkind == "ground" else 1, pkind)
+
+        # 生成平台上的内容（检查点 / 旗杆 / 武器问号砖 / 机关 / 哥布林）
+        if is_summit:
+            pole_x = (cx + 4.8) * T
+            castle_x = (cx + 9.4) * T
             lv.flagpole = Flagpole(x=pole_x, base_y=y_from_altitude(MAX_ALTITUDE), castle_x=castle_x)
-            add_coin_arc(cx + 1.0, alt, 4, 0.85, 0.6)
+            add_coin_arc(cx + 0.9, alt, 4, 0.85, 0.55)
+            add_goblin(cx + 1.0, alt, 3.2)
+        elif is_cp:
+            cp_alt = CHECKPOINT_ALTITUDES[zone]
+            lv.checkpoints.append(Checkpoint(altitude_m=cp_alt, x=(cx + 2.4) * T, y=y_from_altitude(alt)))
+            add_coin_arc(cx + 4.0, alt, 3, 1.0, 0.5)
+            if zone in (0, 1):
+                wid = theme.featured_weapons[weapon_idx % len(theme.featured_weapons)]
+                weapon_idx += 1
+                add_qblock(cx + 5.8, alt, "weapon", wid)
+        elif pkind == "crumble":
+            add_coin_arc(cx + 0.6, alt, 3, 1.0, 0.6)
+        elif pkind.startswith("moving"):
+            add_coin_arc(cx + 0.5, alt, 3, 1.0, 0.65)
+        elif step in (5, 16, 22):
+            # 弹簧高跃台
+            lv.springs.append(SpringPad(x=(cx + w_t - 1.5) * T, y=y_from_altitude(alt)))
+            add_coin_arc(cx + 0.6, alt + 1.2, 3, 1.0, 0.9)
+        else:
+            # 挑选机关：先确保核心机关全覆盖，再按主题池抽样
+            if step in (1, 7, 9, 12, 14, 17, 21, 25):
+                haz_idx = (step + level_num) % len(guaranteed)
+                h_kind = guaranteed[haz_idx] if step in (1, 7, 12, 17, 21, 25) else rng.choice(pool)
+                # 确保第 1 关也能体验全部基础+新机关
+                if step == 1:
+                    h_kind = "spike"
+                elif step == 7:
+                    h_kind = "pendulum"
+                elif step == 12:
+                    h_kind = "flame_jet"
+                elif step == 17:
+                    h_kind = "smash"
+                elif step == 21:
+                    h_kind = "sawblade"
+                elif step == 25:
+                    h_kind = "fire_bar" if level_num >= 3 else "cannon"
+            else:
+                h_kind = "goblin_focus"
+
+            if h_kind == "spike":
+                lv.hazards.append(Hazard(kind="spike", x=(cx + w_t * 0.5 - 0.5) * T, y=y_from_altitude(alt)))
+                add_coin_arc(cx + 0.9, alt + 0.9, 3, 1.1, 0.6)
+            elif h_kind == "pendulum":
+                lv.hazards.append(
+                    Hazard(
+                        kind="pendulum_hammer",
+                        x=(cx + w_t * 0.5) * T,
+                        y=y_from_altitude(alt + 3.7),
+                        arm_len=2.6 * T,
+                        speed=2.1 * speed_scale,
+                        phase=step * 0.7,
+                    )
+                )
+                add_coin_arc(cx + 0.8, alt, 3, 1.2, 0.5)
+            elif h_kind == "smash":
+                lv.hazards.append(
+                    Hazard(
+                        kind="smash_hammer",
+                        x=(cx + w_t * 0.5) * T,
+                        y=y_from_altitude(alt),
+                        ceiling_y=y_from_altitude(alt + 3.8),
+                        cycle_period=max(1.85, 2.45 - level_num * 0.05),
+                        phase=step * 0.6,
+                    )
+                )
+                add_coin_arc(cx + 0.7, alt, 3, 1.4, 0.5)
+            elif h_kind == "flame_jet":
+                lv.hazards.append(
+                    Hazard(
+                        kind="flame_jet",
+                        x=(cx + w_t * 0.5 - 0.5) * T,
+                        y=y_from_altitude(alt),
+                        cycle_period=max(2.0, 2.6 - level_num * 0.04),
+                        phase=step * 0.5,
+                    )
+                )
+                add_coin_arc(cx + 0.8, alt + 1.0, 3, 1.2, 0.7)
+            elif h_kind == "fire_bar":
+                lv.hazards.append(
+                    Hazard(
+                        kind="fire_bar",
+                        x=(cx + w_t * 0.5) * T,
+                        y=y_from_altitude(alt + 1.1),
+                        arm_len=102.0,
+                        speed=1.75 * speed_scale,
+                        phase=step * 0.9,
+                    )
+                )
+                add_coin_arc(cx + 0.9, alt + 1.6, 3, 1.1, 0.5)
+            elif h_kind == "sawblade":
+                r_px = max(44.0, (w_t * 0.5 - 0.9) * T)
+                lv.hazards.append(
+                    Hazard(
+                        kind="sawblade",
+                        x=(cx + w_t * 0.5) * T,
+                        y=y_from_altitude(alt),
+                        rail_range=r_px,
+                        speed=2.15 * speed_scale,
+                        phase=step * 0.8,
+                    )
+                )
+                add_coin_arc(cx + 0.9, alt + 1.1, 3, 1.1, 0.6)
+            elif h_kind == "cannon":
+                lv.hazards.append(
+                    Hazard(
+                        kind="cannon",
+                        x=(cx + w_t - 1.3) * T,
+                        y=y_from_altitude(alt),
+                        cycle_period=max(2.1, 2.9 - level_num * 0.06),
+                        direction=-1,
+                        fire_timer=1.4,
+                    )
+                )
+                add_coin_arc(cx + 0.8, alt + 0.8, 3, 1.0, 0.5)
+            else:
+                # 哥布林巡逻平台 + 问号砖块（金币/强化道具）
+                if goblin_budget > 0 and w_t >= 5:
+                    add_goblin(cx, alt, w_t)
+                    goblin_budget -= 1
+                if step in (8, 19):
+                    add_qblock(cx + w_t * 0.5 - 0.5, alt, "powerup")
+                elif step % 2 == 0:
+                    add_qblock(cx + w_t * 0.5 - 0.5, alt, "coins")
+                add_coin_arc(cx + 0.8, alt, 3, 1.1, 0.5)
 
         cx += w_t
 

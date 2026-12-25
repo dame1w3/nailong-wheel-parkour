@@ -1,4 +1,4 @@
-"""v2.0 核心游戏引擎：状态机、马里奥式相机与控制、金币道具系统、排行榜结算与无头冒烟测试。"""
+"""v3.0 核心游戏引擎：10 关无缝递进、动作战斗状态机、Rage-Synth 多轨音乐与无头冒烟验证。"""
 
 from __future__ import annotations
 
@@ -11,11 +11,21 @@ import pygame
 
 from .audio import SoundManager
 from .characters import CHARACTERS
+from .combat import EnemyProjectile, Fireball
+from .combat_logic import (
+    _apply_player_hit,
+    cast_fireball,
+    execute_weapon_attack,
+    spawn_weapon_pickup,
+    toggle_or_cycle_weapon,
+    update_combat,
+)
 from .config import (
     COIN_GOLD,
     COIN_SCORE,
     COINS_PER_POWERUP,
     CORAL_RED,
+    FIRE_ORANGE,
     FPS,
     GOLD_ACCENT,
     HEAL_FULL_BONUS_SCORE,
@@ -34,12 +44,18 @@ from .entities import Afterimage, FloatingText, Particle, Player, spawn_pixel_pa
 from .leaderboard import LeaderboardManager
 from .level import LevelData, PowerUpItem, build_level
 from .renderer import GameRenderer
+from .themes import TOTAL_LEVELS, get_level_theme
 
 POWERUP_LABELS = {"speed": "[加速] 极速道具", "heal": "[加血] 爱心补给", "shield": "[护盾] 能量护盾"}
 
+_DIGIT_TO_LEVEL = {
+    pygame.K_1: 1, pygame.K_2: 2, pygame.K_3: 3, pygame.K_4: 4, pygame.K_5: 5,
+    pygame.K_6: 6, pygame.K_7: 7, pygame.K_8: 8, pygame.K_9: 9, pygame.K_0: 10,
+}
+
 
 class GameEngine:
-    """v2.0 完整游戏状态机，同时支持桌面 GUI 与确定性无头自动化测试。"""
+    """v3.0 完整动作平台攀登游戏状态机，支持桌面端与无头自动化测试。"""
 
     def __init__(
         self,
@@ -53,12 +69,15 @@ class GameEngine:
         self.renderer = GameRenderer()
         self.leaderboard = LeaderboardManager(path=leaderboard_path)
 
-        self.state = "TITLE"  # TITLE | CHAR_SELECT | LEADERBOARD | PLAYING | PAUSED | VICTORY | GAME_OVER
+        # TITLE | CHAR_SELECT | LEADERBOARD | PLAYING | PAUSED | STAGE_CLEAR | VICTORY | GAME_OVER
+        self.state = "TITLE"
         self._return_state = "TITLE"
         self.menu_index = 0
         self.selected_char_index = 0
+        self.selected_level = 1
+        self.current_level = 1
 
-        self.level: LevelData = build_level()
+        self.level: LevelData = build_level(1)
         self.player = Player(char_index=0)
         self.cam_x = 0.0
         self.cam_y = -SCREEN_HEIGHT * 0.65
@@ -70,6 +89,8 @@ class GameEngine:
         self.score = 0
         self.coins = 0
         self.coin_gauge = 0
+        self.goblins_defeated = 0
+        self.stage_clear_heal = 0
 
         self.banner_text = ""
         self.banner_timer = 0.0
@@ -80,6 +101,8 @@ class GameEngine:
         self.particles: list[Particle] = []
         self.floating_texts: list[FloatingText] = []
         self.afterimages: list[Afterimage] = []
+        self.fireballs: list[Fireball] = []
+        self.enemy_projectiles: list[EnemyProjectile] = []
         self._afterimage_accum = 0.0
         self._dust_accum = 0.0
         self.shake_timer = 0.0
@@ -90,37 +113,62 @@ class GameEngine:
         self.held_down = False
         self.running = True
 
-    def start_run(self, char_index: int | None = None) -> None:
+    def start_run(
+        self,
+        char_index: int | None = None,
+        level_num: int | None = None,
+        *,
+        continue_progress: bool = False,
+    ) -> None:
         if char_index is not None:
             self.selected_char_index = char_index % len(CHARACTERS)
-        self.level = build_level()
-        self.player = Player(char_index=self.selected_char_index)
-        self.player.reset(self.level.spawn_x, self.level.spawn_y)
+        target_lvl = level_num if level_num is not None else self.selected_level
+        self.current_level = max(1, min(TOTAL_LEVELS, target_lvl))
+        self.level = build_level(self.current_level)
+        theme = get_level_theme(self.current_level)
+
+        if continue_progress:
+            new_hp = min(MAX_HP, self.player.hp + 2)
+            self.stage_clear_heal = max(0, new_hp - self.player.hp)
+            self.player.char_index = self.selected_char_index
+            self.player.reset(self.level.spawn_x, self.level.spawn_y, keep_weapons=True, keep_hp=new_hp)
+        else:
+            self.player = Player(char_index=self.selected_char_index)
+            self.player.reset(self.level.spawn_x, self.level.spawn_y)
+            self.run_time = 0.0
+            self.score = 0
+            self.coins = 0
+            self.coin_gauge = 0
+            self.goblins_defeated = 0
+            self.stage_clear_heal = 0
+            self.last_rank = None
+            self.last_is_new_record = False
+            self._run_recorded = False
 
         self.cam_x = max(0.0, self.player.x - SCREEN_WIDTH * 0.34)
         self.cam_y = self.player.y - SCREEN_HEIGHT * 0.66
-
-        self.run_time = 0.0
         self.altitude = 0.0
         self.max_altitude = 0.0
-        self.score = 0
-        self.coins = 0
-        self.coin_gauge = 0
-        self.banner_text = "目标：攀登 100m 触摸像素旗杆！"
-        self.banner_timer = 2.4
-        self.last_rank = None
-        self.last_is_new_record = False
-        self._run_recorded = False
+        self.banner_text = f"第 {self.current_level}/{TOTAL_LEVELS} 关 · {theme.name} — 冲向 100m 旗杆！"
+        self.banner_timer = 2.6
 
         self.particles.clear()
         self.floating_texts.clear()
         self.afterimages.clear()
+        self.fireballs.clear()
+        self.enemy_projectiles.clear()
         self.shake_timer = 0.0
         self.held_left = False
         self.held_right = False
         self.held_down = False
         self.state = "PLAYING"
-        self.sound.start_bgm()
+        self.sound.start_bgm(theme.bgm_id)
+
+    def advance_to_next_level(self) -> None:
+        if self.current_level < TOTAL_LEVELS:
+            self.start_run(self.selected_char_index, self.current_level + 1, continue_progress=True)
+        else:
+            self._finish_run(victory=True)
 
     def trigger_shake(self, duration: float, intensity: float) -> None:
         self.shake_timer = max(self.shake_timer, duration)
@@ -143,6 +191,11 @@ class GameEngine:
     def handle_keydown(self, key: int) -> None:
         if key == pygame.K_m:
             self.sound.toggle_mute()
+            return
+        if key == pygame.K_n:
+            _, name = self.sound.next_bgm_track()
+            self.banner_text = f"♪ BGM 切换：{name}"
+            self.banner_timer = 1.6
             return
 
         if self.state == "TITLE":
@@ -179,9 +232,18 @@ class GameEngine:
             elif key in (pygame.K_RIGHT, pygame.K_d):
                 self.selected_char_index = (self.selected_char_index + 1) % len(CHARACTERS)
                 self.sound.play("ui_select")
+            elif key in (pygame.K_q, pygame.K_UP, pygame.K_w):
+                self.selected_level = ((self.selected_level - 2) % TOTAL_LEVELS) + 1
+                self.sound.play("ui_select")
+            elif key in (pygame.K_e, pygame.K_DOWN, pygame.K_s):
+                self.selected_level = (self.selected_level % TOTAL_LEVELS) + 1
+                self.sound.play("ui_select")
+            elif key in _DIGIT_TO_LEVEL:
+                self.selected_level = _DIGIT_TO_LEVEL[key]
+                self.sound.play("ui_select")
             elif key in (pygame.K_RETURN, pygame.K_SPACE):
                 self.sound.play("ui_confirm")
-                self.start_run(self.selected_char_index)
+                self.start_run(self.selected_char_index, self.selected_level)
             elif key == pygame.K_ESCAPE:
                 self.state = "TITLE"
                 self.sound.play("ui_select")
@@ -197,11 +259,28 @@ class GameEngine:
             elif key in (pygame.K_DOWN, pygame.K_s):
                 self.held_down = True
                 self.player.request_drop_through()
+            elif key == pygame.K_j:
+                cast_fireball(self)
+            elif key == pygame.K_k:
+                toggle_or_cycle_weapon(self)
+            elif key == pygame.K_l:
+                execute_weapon_attack(self)
             elif key in (pygame.K_p, pygame.K_ESCAPE):
                 self.state = "PAUSED"
                 self.sound.play("ui_select")
             elif key == pygame.K_r:
-                self.start_run(self.selected_char_index)
+                self.start_run(self.selected_char_index, self.current_level)
+            return
+
+        if self.state == "STAGE_CLEAR":
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
+                self.sound.play("ui_confirm")
+                self.advance_to_next_level()
+            elif key == pygame.K_r:
+                self.start_run(self.selected_char_index, self.current_level)
+            elif key == pygame.K_ESCAPE:
+                self.state = "TITLE"
+                self.sound.play("ui_select")
             return
 
         if self.state == "PAUSED":
@@ -209,7 +288,7 @@ class GameEngine:
                 self.state = "PLAYING"
                 self.sound.play("ui_select")
             elif key == pygame.K_r:
-                self.start_run(self.selected_char_index)
+                self.start_run(self.selected_char_index, self.current_level)
             elif key == pygame.K_c:
                 self.state = "CHAR_SELECT"
                 self.sound.play("ui_select")
@@ -220,7 +299,7 @@ class GameEngine:
         if self.state in ("VICTORY", "GAME_OVER"):
             if key in (pygame.K_RETURN, pygame.K_r, pygame.K_SPACE):
                 self.sound.play("ui_confirm")
-                self.start_run(self.selected_char_index)
+                self.start_run(self.selected_char_index, 1 if self.state == "VICTORY" else self.current_level)
             elif key == pygame.K_c:
                 self.state = "CHAR_SELECT"
                 self.sound.play("ui_select")
@@ -241,13 +320,10 @@ class GameEngine:
             self.player.release_jump()
 
     def choose_powerup_kind(self) -> str:
-        """智能加权随机挑选道具：非满血时提高加血出现概率。"""
         if self.player.hp < MAX_HP:
-            kinds = ("heal", "shield", "speed")
-            weights = (0.48, 0.27, 0.25)
+            kinds, weights = ("heal", "shield", "speed"), (0.48, 0.27, 0.25)
         else:
-            kinds = ("speed", "shield", "heal")
-            weights = (0.45, 0.40, 0.15)
+            kinds, weights = ("speed", "shield", "heal"), (0.45, 0.40, 0.15)
         return self.rng.choices(kinds, weights=weights, k=1)[0]
 
     def spawn_powerup(self, x: float, y: float, kind: str | None = None, banner: str = "") -> PowerUpItem:
@@ -262,7 +338,6 @@ class GameEngine:
         return item
 
     def add_coins(self, count: int, x: float, y: float) -> PowerUpItem | None:
-        """增加金币并推进 10 金币道具槽；满 10 枚立即在玩家前方刷出强化道具。"""
         self.coins += count
         self.coin_gauge += count
         self.score += COIN_SCORE * count
@@ -277,10 +352,7 @@ class GameEngine:
             py = self.player.y - 76.0
             kind = self.choose_powerup_kind()
             spawned = self.spawn_powerup(
-                px,
-                py,
-                kind=kind,
-                banner=f"满 {COINS_PER_POWERUP} 金币！{POWERUP_LABELS[kind]} 已降临！",
+                px, py, kind=kind, banner=f"满 {COINS_PER_POWERUP} 金币！{POWERUP_LABELS[kind]} 已降临！"
             )
         return spawned
 
@@ -307,6 +379,25 @@ class GameEngine:
             spawn_pixel_particles(self.particles, item.x, item.y, SHIELD_CYAN, count=14, speed=195.0, rng=self.rng)
             self.floating_texts.append(FloatingText("护盾保护 8s!", item.x, item.y - 24, SHIELD_CYAN))
 
+    def _on_stage_clear(self) -> None:
+        self.altitude = MAX_ALTITUDE
+        self.max_altitude = MAX_ALTITUDE
+        self.score += 500
+        self.level.flagpole.reached = True
+        self.state = "STAGE_CLEAR"
+        self.sound.play("stage_clear")
+        for col in (GOLD_ACCENT, CORAL_RED, MINT_GREEN, SHIELD_CYAN):
+            spawn_pixel_particles(
+                self.particles,
+                self.level.flagpole.x + self.rng.uniform(-60, 60),
+                self.level.flagpole.base_y - self.rng.uniform(70, 200),
+                col,
+                count=14,
+                speed=240.0,
+                shape="confetti",
+                rng=self.rng,
+            )
+
     def _finish_run(self, victory: bool) -> None:
         if self._run_recorded:
             return
@@ -315,7 +406,7 @@ class GameEngine:
         if victory:
             self.altitude = MAX_ALTITUDE
             self.max_altitude = MAX_ALTITUDE
-            self.score += 1000
+            self.score += 1500
             self.state = "VICTORY"
             self.level.flagpole.reached = True
             self.sound.play("victory")
@@ -342,6 +433,8 @@ class GameEngine:
             score=self.score,
             elapsed_time=self.run_time,
             coins=self.coins,
+            level_num=self.current_level,
+            all_cleared=(victory and self.current_level >= TOTAL_LEVELS),
         )
         self.last_rank = rank
         self.last_is_new_record = is_new
@@ -361,8 +454,7 @@ class GameEngine:
         self.floating_texts = [ft for ft in self.floating_texts if ft.update(dt)]
         self.afterimages = [ag for ag in self.afterimages if ag.update(dt)]
 
-        # 胜利后旗帜顺滑降落
-        if self.state == "VICTORY":
+        if self.state in ("VICTORY", "STAGE_CLEAR"):
             target_fy = self.level.flagpole.base_y - 60.0
             self.level.flagpole.flag_y = min(target_fy, self.level.flagpole.flag_y + 220.0 * dt)
             return
@@ -372,9 +464,11 @@ class GameEngine:
 
         self.run_time += dt
 
-        # 1. 更新关卡移动平台、问号块、弹簧、道具与陷阱锤
+        # 1. 更新平台（移动/碎裂）、问号砖、弹簧、道具与各类机关
         for plat in self.level.platforms:
-            plat.update(self.run_time)
+            if plat.update(self.run_time, dt) == "crumbled":
+                self.sound.play("crumble")
+                spawn_pixel_particles(self.particles, plat.x + plat.w * 0.5, plat.y + 16, (182, 132, 92), count=12, speed=165.0, rng=self.rng)
         for qb in self.level.qblocks:
             qb.update(dt)
         for sp in self.level.springs:
@@ -383,19 +477,25 @@ class GameEngine:
             if not item.collected:
                 item.update(dt)
         for hz in self.level.hazards:
-            slammed = hz.update(dt)
-            if slammed and abs(hz.x - self.player.x) < SCREEN_WIDTH * 0.7:
+            ev = hz.update(dt)
+            near = abs(hz.x - self.player.x) < SCREEN_WIDTH * 0.72
+            if ev == "slam" and near:
                 self.sound.play("hammer_slam")
                 self.trigger_shake(0.14, 5.0)
                 spawn_pixel_particles(self.particles, hz.x, hz.y, (214, 206, 192), count=8, speed=150.0, rng=self.rng)
+            elif ev == "flame" and near:
+                self.sound.play("flame_erupt")
+                spawn_pixel_particles(self.particles, hz.x + 24, hz.y - 36, FIRE_ORANGE, count=10, speed=160.0, rng=self.rng)
+            elif ev == "cannon_fire" and near:
+                self.sound.play("cannon_fire")
+                px = hz.x + (4.0 if hz.direction < 0 else 44.0)
+                py = hz.y - 22.0
+                self.enemy_projectiles.append(EnemyProjectile(x=px, y=py, vx=hz.direction * (265.0 + self.current_level * 8.0)))
+                spawn_pixel_particles(self.particles, px, py, (220, 214, 196), count=7, speed=130.0, rng=self.rng)
 
         # 2. 更新玩家平台跳跃物理
         events, bumped = self.player.update(
-            dt,
-            self.level,
-            move_left=self.held_left,
-            move_right=self.held_right,
-            hold_down=self.held_down,
+            dt, self.level, move_left=self.held_left, move_right=self.held_right, hold_down=self.held_down
         )
         spec = CHARACTERS[self.player.char_index]
         for ev in events:
@@ -411,8 +511,10 @@ class GameEngine:
                 spawn_pixel_particles(self.particles, self.player.x, self.player.y, MINT_GREEN, count=12, speed=210.0, rng=self.rng)
             elif ev == "land":
                 spawn_pixel_particles(self.particles, self.player.x, self.player.y, (226, 214, 188), count=5, speed=85.0, rng=self.rng)
+            elif ev == "crumble_start":
+                self.sound.play("crumble")
             elif ev == "fall_pit":
-                res = self.player.take_damage(ignore_shield=True)
+                self.player.take_damage(ignore_shield=True)
                 self.trigger_shake(0.24, 9.0)
                 if self.player.hp <= 0:
                     self._finish_run(victory=False)
@@ -421,15 +523,15 @@ class GameEngine:
                 self.sound.play("fall_respawn")
                 self.banner_text = f"跌落安全回档 (-1 爱心，剩余 {self.player.hp}/{MAX_HP})"
                 self.banner_timer = 1.9
-                _ = res
 
-        # 3. 顶撞 ? 问号砖块奖励
+        # 3. 顶撞 ? 问号砖块（金币 / 强化道具 / 武器掉落）
         for qb in bumped:
             self.sound.play("block_bump")
             if qb.trigger_bump():
-                cx = qb.x + qb.w * 0.5
-                cy = qb.y - 24.0
-                if qb.reward == "powerup":
+                cx, cy = qb.x + qb.w * 0.5, qb.y - 24.0
+                if qb.reward == "weapon":
+                    spawn_weapon_pickup(self, cx, cy, qb.weapon_id)
+                elif qb.reward == "powerup":
                     self.spawn_powerup(cx, cy, banner="顶开幸运 ? 砖！道具出现！")
                 else:
                     self.add_coins(3, cx, cy)
@@ -450,7 +552,7 @@ class GameEngine:
                     Afterimage(self.player.x, self.player.y, self.player.wheel_angle, self.player.anim_time, self.player.facing < 0)
                 )
 
-        # 5. 金币、道具、检查点、陷阱与 100m 旗杆碰撞结算
+        # 5. 金币、道具、检查点与陷阱结算
         p_rect = self.player.rect
         for coin in self.level.coins:
             if not coin.collected and p_rect.colliderect(coin.rect):
@@ -474,34 +576,30 @@ class GameEngine:
                 spawn_pixel_particles(self.particles, cp.x, cp.y - 40, GOLD_ACCENT, count=16, speed=210.0, shape="confetti", rng=self.rng)
 
         for hz in self.level.hazards:
-            if not hz.is_lethal_now():
-                continue
-            if p_rect.colliderect(hz.hitbox()):
-                res = self.player.take_damage()
-                if res == "shielded":
-                    self.sound.play("shield_block")
-                    self.trigger_shake(0.14, 6.0)
-                    spawn_pixel_particles(self.particles, self.player.x, self.player.y - 34, SHIELD_CYAN, count=16, speed=220.0, rng=self.rng)
-                    self.floating_texts.append(FloatingText("护盾抵挡!", self.player.x, self.player.y - 74, SHIELD_CYAN))
-                elif res == "damaged":
-                    self.sound.play("hit")
-                    self.trigger_shake(0.26, 10.0)
-                    spawn_pixel_particles(self.particles, self.player.x, self.player.y - 30, CORAL_RED, count=15, speed=210.0, rng=self.rng)
-                    self.floating_texts.append(FloatingText("-1 爱心!", self.player.x, self.player.y - 74, CORAL_RED))
-                    if self.player.hp <= 0:
-                        self._finish_run(victory=False)
-                        return
+            if hz.collides_rect(p_rect):
+                kb = -1 if self.player.x < hz.x else 1
+                if _apply_player_hit(self, knockback_dir=kb):
+                    self._finish_run(victory=False)
+                    return
 
-        # 6. 海拔刷新与 100m 旗杆胜利检测
+        # 6. v3.0 战斗更新（火球 / 武器拾取 / 挥砍 / 炮弹 / 哥布林）
+        if update_combat(self, dt):
+            self._finish_run(victory=False)
+            return
+
+        # 7. 海拔与 100m 旗杆过关 / 全 10 关胜利判定
         self.altitude = altitude_from_y(self.player.y)
         self.max_altitude = max(self.max_altitude, self.altitude)
         self.score = max(self.score, int(self.max_altitude * 20) + self.coins * COIN_SCORE)
 
-        if p_rect.colliderect(self.level.flagpole.rect):
-            self._finish_run(victory=True)
+        if self.player.rect.colliderect(self.level.flagpole.rect):
+            if self.current_level < TOTAL_LEVELS:
+                self._on_stage_clear()
+            else:
+                self._finish_run(victory=True)
             return
 
-        # 7. 平滑水平+垂直双轴马里奥相机跟踪
+        # 8. 双轴平滑相机
         target_cx = max(0.0, min(self.level.world_width - SCREEN_WIDTH, self.player.x - SCREEN_WIDTH * 0.36 + self.player.facing * 55.0))
         target_cy = self.player.y - SCREEN_HEIGHT * 0.62
         self.cam_x += (target_cx - self.cam_x) * min(1.0, dt * 7.5)
@@ -542,39 +640,43 @@ def run_smoke_test() -> int:
         lb_path = Path(tmpdir) / "smoke_leaderboard.json"
         engine = GameEngine(sound_enabled=True, seed=42, leaderboard_path=lb_path)
 
-        # 1. 标题 & 排行榜渲染
         assert engine.state == "TITLE"
         engine.update(1 / 60)
         engine.render(surface)
-        engine.handle_keydown(pygame.K_l)
-        assert engine.state == "LEADERBOARD"
-        engine.render(surface)
-        engine.handle_keydown(pygame.K_ESCAPE)
 
-        # 2. 选人界面遍历全部 5 位像素动物
         engine.handle_keydown(pygame.K_RETURN)
         assert engine.state == "CHAR_SELECT"
-        for _ in range(len(CHARACTERS)):
-            engine.update(1 / 60)
-            engine.render(surface)
-            engine.handle_keydown(pygame.K_RIGHT)
+        engine.render(surface)
 
-        # 3. 进入马里奥平台攀登、移动跳跃与 10 金币刷道具
+        # 进入第 1 关，测试 WASD、火球 J、武器 K/L、十金币道具与过关进阶
         engine.handle_keydown(pygame.K_RETURN)
-        assert engine.state == "PLAYING"
+        assert engine.state == "PLAYING" and engine.current_level == 1
         assert engine.player.hp == MAX_HP == 7
-        engine.handle_keydown(pygame.K_RIGHT)
-        engine.handle_keydown(pygame.K_SPACE)
-        for _ in range(20):
+        engine.handle_keydown(pygame.K_d)
+        engine.handle_keydown(pygame.K_w)
+        engine.handle_keydown(pygame.K_j)
+        engine.handle_keydown(pygame.K_k)
+        engine.handle_keydown(pygame.K_l)
+        for _ in range(12):
             engine.update(1 / 60)
             engine.render(surface)
 
         spawned = engine.add_coins(COINS_PER_POWERUP, engine.player.x, engine.player.y - 40)
         assert spawned is not None
         engine.apply_powerup(spawned)
+
+        # 第 1 关旗杆 -> STAGE_CLEAR -> 进阶第 2 关
+        engine.player.x = engine.level.flagpole.x
+        engine.player.y = engine.level.flagpole.base_y
+        engine.update(1 / 60)
+        assert engine.state == "STAGE_CLEAR"
+        engine.render(surface)
+        engine.handle_keydown(pygame.K_RETURN)
+        assert engine.state == "PLAYING" and engine.current_level == 2
         engine.render(surface)
 
-        # 4. 触碰 100m 旗杆触发登顶胜利并写入临时排行榜
+        # 第 10 关旗杆 -> VICTORY 并写入临时排行榜
+        engine.start_run(char_index=2, level_num=TOTAL_LEVELS)
         engine.player.x = engine.level.flagpole.x
         engine.player.y = engine.level.flagpole.base_y
         engine.update(1 / 60)

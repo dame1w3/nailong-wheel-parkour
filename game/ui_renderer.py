@@ -1,16 +1,20 @@
-"""v2.0 复古像素风 UI 面板、HUD、标题菜单、5角色选人、排行榜与结算界面绘制。"""
+"""v3.0 复古像素风 UI：技能武器栏、十关选择器、过关结算、排行榜与全状态叠加层。"""
 
 from __future__ import annotations
 
 import pygame
 
 from .characters import CHARACTERS, draw_character_on_wheel
+from .combat import WEAPONS
+from .combat_art import get_combat_atlas
 from .config import (
     COIN_GOLD,
     COINS_PER_POWERUP,
     CORAL_RED,
     CREAM_PANEL,
     CREAM_WHITE,
+    FIRE_ORANGE,
+    FIREBALL_COOLDOWN,
     GOLD_ACCENT,
     MAX_ALTITUDE,
     MAX_HP,
@@ -23,10 +27,10 @@ from .config import (
     SHIELD_DURATION,
     SPEED_AMBER,
     SPEED_BOOST_DURATION,
-    get_biome_palette,
 )
 from .fonts import get_font_manager
 from .pixel_art import draw_pixel_panel, get_pixel_atlas
+from .themes import TOTAL_LEVELS, get_level_theme
 
 
 def _draw_outlined_text(
@@ -58,50 +62,46 @@ def _draw_outlined_text(
 
 
 class UIRenderer:
-    """绘制所有复古像素边框 HUD 与游戏界面叠加层。"""
+    """绘制全部 v3.0 复古像素 HUD、技能武器栏与游戏界面。"""
 
     def __init__(self) -> None:
         self.fonts = get_font_manager()
         self.atlas = get_pixel_atlas()
+        self.combat_atlas = get_combat_atlas()
 
     def draw_hud(self, surface: pygame.Surface, engine) -> None:
         p = engine.player
         spec = CHARACTERS[p.char_index]
-        biome = get_biome_palette(engine.altitude)
+        theme = get_level_theme(engine.current_level)
 
-        # 1. 左上角：角色名 + 7 颗像素爱心 + 道具持续进度条
-        hp_panel = pygame.Rect(16, 14, 294, 86)
+        # 1. 左上角：角色 + 7 颗像素爱心 + 强化倒计时
+        hp_panel = pygame.Rect(16, 12, 294, 84)
         draw_pixel_panel(surface, hp_panel)
-        f_sm = self.fonts.get(18, bold=True)
-        surface.blit(f_sm.render(f"{spec.name}  HP {p.hp}/{MAX_HP}", False, OUTLINE_DARK), (30, 22))
+        f_sm = self.fonts.get(17, bold=True)
+        surface.blit(f_sm.render(f"{spec.name}  HP {p.hp}/{MAX_HP}  击败:{engine.goblins_defeated}", False, OUTLINE_DARK), (28, 20))
         for i in range(MAX_HP):
             heart = self.atlas.heart_full if i < p.hp else self.atlas.heart_empty
-            surface.blit(heart, (28 + i * 36, 52))
+            surface.blit(heart, (28 + i * 36, 50))
 
-        # 生效中的道具图标与倒计时条
-        bar_y = 108
+        bar_y = 104
         if p.has_speed_boost:
-            self._draw_active_buff(
-                surface, 16, bar_y, "speed", "加速", p.speed_boost_timer, SPEED_BOOST_DURATION, SPEED_AMBER
-            )
-            bar_y += 42
+            self._draw_active_buff(surface, 16, bar_y, "speed", "加速", p.speed_boost_timer, SPEED_BOOST_DURATION, SPEED_AMBER)
+            bar_y += 40
         if p.has_shield:
-            self._draw_active_buff(
-                surface, 16, bar_y, "shield", "护盾", p.shield_timer, SHIELD_DURATION, SHIELD_CYAN
-            )
+            self._draw_active_buff(surface, 16, bar_y, "shield", "护盾", p.shield_timer, SHIELD_DURATION, SHIELD_CYAN)
 
-        # 2. 顶部居中：0m -> 100m 海拔里程碑进度条
-        alt_panel = pygame.Rect(334, 14, 592, 86)
+        # 2. 顶部居中：第 X/10 关 · 关卡名 + 0m->100m 海拔里程碑
+        alt_panel = pygame.Rect(326, 12, 604, 84)
         draw_pixel_panel(surface, alt_panel)
         _draw_outlined_text(
             surface,
-            f"海拔 {engine.altitude:5.1f} m / {int(MAX_ALTITUDE)} m   [{biome['name']}]",
-            21,
-            (alt_panel.centerx, 22),
+            f"第 {engine.current_level}/{TOTAL_LEVELS} 关 · {theme.name}   海拔 {engine.altitude:5.1f}m / 100m",
+            19,
+            (alt_panel.centerx, 20),
             GOLD_ACCENT,
             midtop=True,
         )
-        bar = pygame.Rect(356, 56, 548, 22)
+        bar = pygame.Rect(348, 52, 560, 22)
         pygame.draw.rect(surface, OUTLINE_DARK, bar)
         pygame.draw.rect(surface, (76, 60, 48), bar.inflate(-6, -6))
         fill_w = int((bar.w - 6) * max(0.0, min(1.0, engine.altitude / MAX_ALTITUDE)))
@@ -113,301 +113,310 @@ class UIRenderer:
             mx = bar.x + 3 + int((bar.w - 6) * (m / MAX_ALTITUDE))
             pygame.draw.line(surface, CREAM_WHITE, (mx, bar.y), (mx, bar.bottom), 2)
             lbl = f_tiny.render(f"{m}m", False, OUTLINE_DARK)
-            surface.blit(lbl, (mx - lbl.get_width() // 2, bar.bottom + 2))
+            surface.blit(lbl, (mx - lbl.get_width() // 2, bar.bottom + 1))
 
-        # 3. 右上角：积分、用时与 10 金币道具积累槽
-        right_panel = pygame.Rect(946, 14, 318, 102)
+        # 3. 右上角：积分、用时、10金币槽与当前 BGM 曲名
+        right_panel = pygame.Rect(946, 12, 318, 108)
         draw_pixel_panel(surface, right_panel)
-        f_md = self.fonts.get(18, bold=True)
-        surface.blit(
-            f_md.render(f"积分 {engine.score:05d}   用时 {engine.run_time:4.1f}s", False, OUTLINE_DARK),
-            (962, 24),
-        )
+        f_md = self.fonts.get(17, bold=True)
+        surface.blit(f_md.render(f"积分 {engine.score:05d}  用时 {engine.run_time:4.1f}s", False, OUTLINE_DARK), (960, 20))
         coin_icon = self.atlas.coin_frames[int(engine.time * 7) % len(self.atlas.coin_frames)]
-        coin_sm = pygame.transform.scale(coin_icon, (24, 24))
-        surface.blit(coin_sm, (960, 52))
-        surface.blit(
-            f_sm.render(
-                f"金币 {engine.coin_gauge}/{COINS_PER_POWERUP} → 下一道具 (总{engine.coins})",
-                False,
-                OUTLINE_DARK,
-            ),
-            (990, 54),
-        )
-        cbar = pygame.Rect(962, 84, 286, 18)
+        surface.blit(pygame.transform.scale(coin_icon, (22, 22)), (958, 46))
+        surface.blit(f_sm.render(f"金币 {engine.coin_gauge}/{COINS_PER_POWERUP} (总{engine.coins})", False, OUTLINE_DARK), (986, 48))
+        cbar = pygame.Rect(960, 72, 286, 15)
         pygame.draw.rect(surface, OUTLINE_DARK, cbar)
         pygame.draw.rect(surface, (82, 64, 48), cbar.inflate(-4, -4))
         cw = int((cbar.w - 4) * (engine.coin_gauge / COINS_PER_POWERUP))
         if cw > 0:
             pygame.draw.rect(surface, COIN_GOLD, (cbar.x + 2, cbar.y + 2, cw, cbar.h - 4))
+        bgm_txt = "♪ 静音 (M开)" if engine.sound.muted else f"♪ {engine.sound.current_bgm_name} [N切歌]"
+        surface.blit(self.fonts.get(14, bold=True).render(bgm_txt, False, (124, 56, 36)), (960, 92))
 
-        # 4. 居中顶部事件横幅（检查点 / 满 10 金币刷道具）
+        # 4. 顶部事件横幅
         if engine.banner_timer > 0.0 and engine.banner_text:
-            bp = pygame.Rect(SCREEN_WIDTH // 2 - 260, 114, 520, 48)
+            bp = pygame.Rect(SCREEN_WIDTH // 2 - 280, 108, 560, 44)
             draw_pixel_panel(surface, bp, fill=(255, 236, 152))
-            _draw_outlined_text(surface, engine.banner_text, 22, bp.center, CREAM_WHITE, center=True)
+            _draw_outlined_text(surface, engine.banner_text, 20, bp.center, CREAM_WHITE, center=True)
 
-        # 5. 左下角简洁按键提示
-        mute_txt = "已静音" if engine.sound.muted else "音效开"
-        hint = f"←/→ 移动   Space/↑ 跳跃(二段跳)   ↓ 快降/下穿   P 暂停   R 重开   M {mute_txt}"
-        _draw_outlined_text(surface, hint, 15, (18, SCREEN_HEIGHT - 28), CREAM_WHITE)
+        # 5. 底部紧凑技能/武器 HUD 栏 ([J]火球 | [K]当前武器+状态 | [L]攻击)
+        self._draw_combat_bar(surface, engine)
+
+        # 6. 最底行清晰中文操控提示
+        hint = "WASD/方向键 移动 | Space/W/↑ 跳跃(二段跳回跳) | S/↓ 下穿 | J 火球 | K 拿出/切换武器 | L 武器攻击 | P 暂停 | N 切歌"
+        _draw_outlined_text(surface, hint, 14, (18, SCREEN_HEIGHT - 24), CREAM_WHITE)
+
+    def _draw_combat_bar(self, surface: pygame.Surface, engine) -> None:
+        p = engine.player
+        wspec = WEAPONS[p.equipped_weapon_id]
+        bar_rect = pygame.Rect(16, SCREEN_HEIGHT - 84, 574, 52)
+        draw_pixel_panel(surface, bar_rect, fill=(248, 238, 208), px=3)
+        f_k = self.fonts.get(15, bold=True)
+
+        # [J] 火球术状态
+        j_ready = p.fireball_cooldown <= 0.0
+        j_box = pygame.Rect(26, bar_rect.y + 8, 128, 36)
+        pygame.draw.rect(surface, OUTLINE_DARK, j_box, 2)
+        pygame.draw.rect(surface, (255, 214, 154) if j_ready else (196, 186, 168), j_box.inflate(-4, -4))
+        fb_icon = pygame.transform.scale(self.combat_atlas.fireball_frames[0], (22, 22))
+        surface.blit(fb_icon, (j_box.x + 6, j_box.y + 7))
+        surface.blit(f_k.render("[J] 火球", False, OUTLINE_DARK), (j_box.x + 32, j_box.y + 4))
+        cd_ratio = 1.0 - min(1.0, p.fireball_cooldown / FIREBALL_COOLDOWN)
+        pygame.draw.rect(surface, OUTLINE_DARK, (j_box.x + 32, j_box.y + 24, 86, 7))
+        pygame.draw.rect(surface, FIRE_ORANGE if j_ready else (142, 134, 124), (j_box.x + 34, j_box.y + 25, int(82 * cd_ratio), 5))
+
+        # [K] 当前武器 + 已拔出/未拔出状态
+        k_box = pygame.Rect(164, bar_rect.y + 8, 272, 36)
+        pygame.draw.rect(surface, OUTLINE_DARK, k_box, 2)
+        pygame.draw.rect(surface, (255, 242, 174) if p.weapon_drawn else (228, 220, 198), k_box.inflate(-4, -4))
+        surface.blit(self.combat_atlas.weapon_icons[wspec.id], (k_box.x + 6, k_box.y + 6))
+        status_str = "已拔出" if p.weapon_drawn else "未拔出"
+        bag_str = f" ({p.equipped_weapon_idx + 1}/{len(p.weapons)})" if len(p.weapons) > 1 else ""
+        surface.blit(f_k.render(f"[K] {wspec.name}{bag_str}", False, OUTLINE_DARK), (k_box.x + 44, k_box.y + 2))
+        st_col = (34, 136, 62) if p.weapon_drawn else (156, 78, 42)
+        surface.blit(self.fonts.get(13, bold=True).render(f"状态：{status_str}", False, st_col), (k_box.x + 44, k_box.y + 19))
+
+        # [L] 攻击按钮指示
+        l_box = pygame.Rect(446, bar_rect.y + 8, 134, 36)
+        pygame.draw.rect(surface, OUTLINE_DARK, l_box, 2)
+        pygame.draw.rect(surface, wspec.color if p.weapon_drawn else (196, 188, 174), l_box.inflate(-4, -4))
+        l_lbl = "[L] 攻击" if p.weapon_drawn else "[L] 先按K"
+        surface.blit(f_k.render(l_lbl, False, OUTLINE_DARK), (l_box.x + 20, l_box.y + 9))
 
     def _draw_active_buff(
-        self,
-        surface: pygame.Surface,
-        x: int,
-        y: int,
-        kind: str,
-        label: str,
-        remaining: float,
-        duration: float,
-        color: tuple[int, int, int],
+        self, surface: pygame.Surface, x: int, y: int, kind: str, label: str, remaining: float, duration: float, color: tuple[int, int, int]
     ) -> None:
-        rect = pygame.Rect(x, y, 220, 36)
+        rect = pygame.Rect(x, y, 220, 34)
         draw_pixel_panel(surface, rect, fill=(246, 238, 214), px=2)
-        surface.blit(self.atlas.powerups_small[kind], (x + 6, y + 4))
-        f_sm = self.fonts.get(15, bold=True)
-        surface.blit(f_sm.render(f"{label} {remaining:3.1f}s", False, OUTLINE_DARK), (x + 38, y + 7))
-        bar = pygame.Rect(x + 116, y + 11, 94, 14)
+        surface.blit(self.atlas.powerups_small[kind], (x + 6, y + 3))
+        surface.blit(self.fonts.get(15, bold=True).render(f"{label} {remaining:3.1f}s", False, OUTLINE_DARK), (x + 38, y + 6))
+        bar = pygame.Rect(x + 116, y + 10, 94, 14)
         pygame.draw.rect(surface, OUTLINE_DARK, bar)
         w = int((bar.w - 4) * max(0.0, min(1.0, remaining / duration)))
         if w > 0:
             pygame.draw.rect(surface, color, (bar.x + 2, bar.y + 2, w, bar.h - 4))
 
     def draw_title(self, surface: pygame.Surface, engine) -> None:
-        title_box = pygame.Rect(SCREEN_WIDTH // 2 - 420, 68, 840, 154)
+        title_box = pygame.Rect(SCREEN_WIDTH // 2 - 440, 58, 880, 152)
         draw_pixel_panel(surface, title_box, fill=(255, 236, 154), px=4)
+        _draw_outlined_text(surface, "奶龙独轮车：百米像素攀登", 46, (SCREEN_WIDTH // 2, 106), GOLD_ACCENT, center=True)
         _draw_outlined_text(
             surface,
-            "奶龙独轮车：百米像素攀登",
-            46,
-            (SCREEN_WIDTH // 2, 118),
-            GOLD_ACCENT,
-            center=True,
-        )
-        _draw_outlined_text(
-            surface,
-            "v2.0 马里奥风像素横版平台攀登 · 5位像素萌宠 · 10金币掉道具 · 7心挑战",
-            19,
-            (SCREEN_WIDTH // 2, 182),
+            "v3.0 动作战斗与机关版 · 10大主题关卡 · 火球/武器战斗 · 主题哥布林 · 原创Rage-Synth音轨",
+            18,
+            (SCREEN_WIDTH // 2, 170),
             CREAM_WHITE,
             center=True,
         )
 
-        # 底部展示全部 5 位像素动物在草地砖上欢快摇摆
         for i, spec in enumerate(CHARACTERS):
             cx = SCREEN_WIDTH // 2 - 320 + i * 160
-            draw_character_on_wheel(
-                surface,
-                spec,
-                cx,
-                596,
-                engine.time * 4.5 + i,
-                engine.time + i * 0.4,
-                scale=3,
-            )
+            draw_character_on_wheel(surface, spec, cx, 596, engine.time * 4.5 + i, engine.time + i * 0.4, scale=3)
 
-        # 主菜单按钮
-        menu_items = ("开始冒险", "排行榜", "退出游戏")
+        menu_items = ("开始冒险 (10关可选)", "荣誉排行榜", "退出游戏")
         for idx, label in enumerate(menu_items):
             selected = idx == engine.menu_index
-            btn = pygame.Rect(SCREEN_WIDTH // 2 - 170, 268 + idx * 72, 340, 56)
-            draw_pixel_panel(
-                surface,
-                btn,
-                fill=GOLD_ACCENT if selected else CREAM_PANEL,
-                px=3,
-            )
-            prefix = ">> " if selected else "   "
-            suffix = " <<" if selected else "   "
+            btn = pygame.Rect(SCREEN_WIDTH // 2 - 185, 252 + idx * 70, 370, 54)
+            draw_pixel_panel(surface, btn, fill=GOLD_ACCENT if selected else CREAM_PANEL, px=3)
+            prefix, suffix = (">> ", " <<") if selected else ("   ", "   ")
             _draw_outlined_text(
-                surface,
-                f"{prefix}{label}{suffix}",
-                26,
-                btn.center,
+                surface, f"{prefix}{label}{suffix}", 24, btn.center,
                 CREAM_WHITE if selected else OUTLINE_DARK,
-                OUTLINE_DARK if selected else (255, 252, 240),
-                center=True,
+                OUTLINE_DARK if selected else (255, 252, 240), center=True,
             )
 
         _draw_outlined_text(
             surface,
-            "↑/↓ 选择菜单   Enter/Space 确认   L 快捷查看排行榜   M 静音",
-            18,
+            "WASD/方向键 移动 | Space/W/↑ 跳跃 | J 火球 | K 拿出/切换武器 | L 武器攻击 | N 切歌 | M 静音",
+            17,
             (SCREEN_WIDTH // 2, 666),
             CREAM_WHITE,
             center=True,
         )
 
     def draw_char_select(self, surface: pygame.Surface, engine) -> None:
-        header = pygame.Rect(SCREEN_WIDTH // 2 - 360, 42, 720, 74)
+        header = pygame.Rect(SCREEN_WIDTH // 2 - 380, 30, 760, 68)
         draw_pixel_panel(surface, header, fill=(255, 236, 154))
-        _draw_outlined_text(surface, "选择你的像素独轮车伙伴", 34, header.center, GOLD_ACCENT, center=True)
+        _draw_outlined_text(surface, "选择你的像素伙伴 与 起始关卡 (第 1~10 关)", 30, header.center, GOLD_ACCENT, center=True)
 
-        card_w, card_h = 216, 326
-        gap = 24
+        card_w, card_h, gap = 216, 304, 24
         start_x = (SCREEN_WIDTH - (card_w * 5 + gap * 4)) // 2
         for idx, spec in enumerate(CHARACTERS):
             selected = idx == engine.selected_char_index
-            rect = pygame.Rect(start_x + idx * (card_w + gap), 154, card_w, card_h)
+            rect = pygame.Rect(start_x + idx * (card_w + gap), 124, card_w, card_h)
             draw_pixel_panel(
-                surface,
-                rect,
+                surface, rect,
                 fill=(255, 244, 182) if selected else CREAM_PANEL,
                 border=(220, 118, 22) if selected else OUTLINE_DARK,
                 px=4 if selected else 3,
             )
             if selected:
-                _draw_outlined_text(surface, "★ 当前选择 ★", 16, (rect.centerx, rect.y + 14), GOLD_ACCENT, midtop=True)
+                _draw_outlined_text(surface, "★ 当前选择 ★", 15, (rect.centerx, rect.y + 12), GOLD_ACCENT, midtop=True)
             draw_character_on_wheel(
-                surface,
-                spec,
-                rect.centerx,
-                rect.y + 214,
-                engine.time * (7.0 if selected else 3.2),
-                engine.time + idx * 0.5,
-                scale=4 if selected else 3,
-                mood="happy" if selected else "normal",
+                surface, spec, rect.centerx, rect.y + 196,
+                engine.time * (7.0 if selected else 3.2), engine.time + idx * 0.5,
+                scale=4 if selected else 3, mood="happy" if selected else "normal",
             )
-            _draw_outlined_text(surface, spec.name, 26, (rect.centerx, rect.y + 244), GOLD_ACCENT if selected else CREAM_WHITE, center=True)
-            f_sub = self.fonts.get(15, bold=False)
-            # 按中文逗号自然断行，避免行首出现标点
+            _draw_outlined_text(surface, spec.name, 24, (rect.centerx, rect.y + 224), GOLD_ACCENT if selected else CREAM_WHITE, center=True)
+            f_sub = self.fonts.get(14, bold=False)
             parts = spec.subtitle.split("，") if "，" in spec.subtitle else [spec.subtitle]
             for li, line in enumerate(parts[:2]):
                 s = f_sub.render(line, False, OUTLINE_DARK)
-                surface.blit(s, (rect.centerx - s.get_width() // 2, rect.y + 272 + li * 20))
+                surface.blit(s, (rect.centerx - s.get_width() // 2, rect.y + 250 + li * 19))
 
-        footer = pygame.Rect(SCREEN_WIDTH // 2 - 420, 524, 840, 122)
-        draw_pixel_panel(surface, footer)
-        chosen = CHARACTERS[engine.selected_char_index]
+        # 底部：1~10 关选择栏 + 操控说明
+        lvl_panel = pygame.Rect(SCREEN_WIDTH // 2 - 470, 452, 940, 142)
+        draw_pixel_panel(surface, lvl_panel, fill=(255, 244, 204), px=3)
+        th = get_level_theme(engine.selected_level)
         _draw_outlined_text(
             surface,
-            f"已选中：{chosen.name} — {chosen.subtitle}",
-            22,
-            (footer.centerx, footer.y + 26),
+            f"◄  起始关卡：第 {th.level_num}/{TOTAL_LEVELS} 关 · {th.name}  ►",
+            25,
+            (lvl_panel.centerx, lvl_panel.y + 28),
             GOLD_ACCENT,
             center=True,
         )
+        f_desc = self.fonts.get(17, bold=True)
+        desc_s = f_desc.render(f"{th.subtitle}  |  守关小怪：{th.goblin_name}", False, OUTLINE_DARK)
+        surface.blit(desc_s, (lvl_panel.centerx - desc_s.get_width() // 2, lvl_panel.y + 56))
+
+        # 10 关快捷数字格
+        for n in range(1, TOTAL_LEVELS + 1):
+            bx = lvl_panel.centerx - 250 + (n - 1) * 50
+            by = lvl_panel.y + 84
+            cur = n == engine.selected_level
+            r = pygame.Rect(bx, by, 42, 28)
+            pygame.draw.rect(surface, OUTLINE_DARK, r)
+            pygame.draw.rect(surface, GOLD_ACCENT if cur else CREAM_PANEL, r.inflate(-4, -4))
+            ns = self.fonts.get(15, bold=True).render(str(n), False, OUTLINE_DARK)
+            surface.blit(ns, ns.get_rect(center=r.center))
+
         _draw_outlined_text(
             surface,
-            "←/→ 切换角色   Enter/Space 开始攀登 100m   Esc 返回主菜单",
-            20,
-            (footer.centerx, footer.y + 78),
+            "←/→ 或 A/D 选角色   ↑/↓/Q/E 或 1~0 选第1~10关   Enter/Space 出发   Esc 返回",
+            18,
+            (SCREEN_WIDTH // 2, 626),
             CREAM_WHITE,
             center=True,
         )
 
     def draw_leaderboard(self, surface: pygame.Surface, engine) -> None:
-        panel = pygame.Rect(150, 52, SCREEN_WIDTH - 300, SCREEN_HEIGHT - 104)
+        panel = pygame.Rect(120, 48, SCREEN_WIDTH - 240, SCREEN_HEIGHT - 96)
         draw_pixel_panel(surface, panel, fill=CREAM_PANEL, px=4)
-        _draw_outlined_text(
-            surface,
-            "百米像素攀登 · 荣誉排行榜 TOP 10",
-            34,
-            (SCREEN_WIDTH // 2, 92),
-            GOLD_ACCENT,
-            center=True,
-        )
+        _draw_outlined_text(surface, "百米像素攀登 · 荣誉排行榜 TOP 10", 34, (SCREEN_WIDTH // 2, 86), GOLD_ACCENT, center=True)
 
-        f_hd = self.fonts.get(20, bold=True)
-        headers = ("名次", "角色", "最高海拔", "积分", "金币", "用时", "成绩状态")
-        cols_x = (190, 275, 395, 535, 650, 745, 860)
+        f_hd = self.fonts.get(19, bold=True)
+        headers = ("名次", "角色", "关卡", "最高海拔", "积分", "金币", "用时", "成绩状态")
+        cols_x = (152, 224, 314, 404, 528, 636, 720, 824)
         for hx, title in zip(cols_x, headers):
-            surface.blit(f_hd.render(title, False, OUTLINE_DARK), (hx, 138))
-        pygame.draw.line(surface, OUTLINE_DARK, (180, 170), (SCREEN_WIDTH - 180, 170), 3)
+            surface.blit(f_hd.render(title, False, OUTLINE_DARK), (hx, 134))
+        pygame.draw.line(surface, OUTLINE_DARK, (148, 166), (SCREEN_WIDTH - 148, 166), 3)
 
         entries = engine.leaderboard.entries
-        f_row = self.fonts.get(19, bold=True)
+        f_row = self.fonts.get(18, bold=True)
         if not entries:
-            _draw_outlined_text(
-                surface,
-                "暂无攀登记录，快去挑战 100m 旗杆刷新榜首吧！",
-                24,
-                (SCREEN_WIDTH // 2, 340),
-                GOLD_ACCENT,
-                center=True,
-            )
+            _draw_outlined_text(surface, "暂无攀登记录，快去挑战 10 大主题关卡吧！", 24, (SCREEN_WIDTH // 2, 340), GOLD_ACCENT, center=True)
         else:
             for idx, entry in enumerate(entries[:10], start=1):
-                ry = 182 + (idx - 1) * 41
+                ry = 178 + (idx - 1) * 41
                 if idx == 1:
-                    pygame.draw.rect(surface, (255, 232, 138), (180, ry - 4, SCREEN_WIDTH - 360, 36))
+                    pygame.draw.rect(surface, (255, 232, 138), (148, ry - 4, SCREEN_WIDTH - 296, 36))
                 elif idx % 2 == 0:
-                    pygame.draw.rect(surface, (242, 228, 190), (180, ry - 4, SCREEN_WIDTH - 360, 36))
-                status = "★ 100m 登顶" if entry.reached_summit else "攀登挑战"
-                row_color = (182, 96, 14) if entry.reached_summit else OUTLINE_DARK
+                    pygame.draw.rect(surface, (242, 228, 190), (148, ry - 4, SCREEN_WIDTH - 296, 36))
+                if entry.all_cleared:
+                    status = "★ 全10关通关"
+                elif entry.reached_summit:
+                    status = "★ 100m登顶"
+                else:
+                    status = "攀登挑战"
+                row_color = (182, 96, 14) if (entry.all_cleared or entry.reached_summit) else OUTLINE_DARK
                 vals = (
-                    f"#{idx}",
-                    entry.char_name,
-                    f"{entry.altitude:5.1f} m",
-                    f"{entry.score}",
-                    f"{entry.coins}",
-                    f"{entry.elapsed_time:5.1f}s",
-                    status,
+                    f"#{idx}", entry.char_name, f"第{entry.level_num}关", f"{entry.altitude:5.1f}m",
+                    f"{entry.score}", f"{entry.coins}", f"{entry.elapsed_time:5.1f}s", status,
                 )
                 for cx, val in zip(cols_x, vals):
                     surface.blit(f_row.render(val, False, row_color), (cx, ry))
 
-        _draw_outlined_text(
-            surface,
-            "按 Esc / Enter 返回主菜单",
-            20,
-            (SCREEN_WIDTH // 2, panel.bottom - 34),
-            CREAM_WHITE,
-            center=True,
-        )
+        _draw_outlined_text(surface, "按 Esc / Enter 返回", 20, (SCREEN_WIDTH // 2, panel.bottom - 34), CREAM_WHITE, center=True)
 
     def draw_overlay(self, surface: pygame.Surface, engine) -> None:
         dim = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-        dim.fill((20, 16, 28, 145))
+        dim.fill((20, 16, 28, 148))
         surface.blit(dim, (0, 0))
 
-        box = pygame.Rect(SCREEN_WIDTH // 2 - 330, 136, 660, 444)
+        box = pygame.Rect(SCREEN_WIDTH // 2 - 350, 126, 700, 464)
+        theme = get_level_theme(engine.current_level)
         if engine.state == "PAUSED":
             draw_pixel_panel(surface, box)
             _draw_outlined_text(surface, "游戏已暂停", 40, (box.centerx, box.y + 66), GOLD_ACCENT, center=True)
-            _draw_outlined_text(surface, f"当前海拔：{engine.altitude:.1f} m   积分：{engine.score}", 22, (box.centerx, box.y + 150), CREAM_WHITE, center=True)
-            _draw_outlined_text(surface, "P / Esc / Enter 继续攀登", 22, (box.centerx, box.y + 240), CREAM_WHITE, center=True)
-            _draw_outlined_text(surface, "R 重新开始    C 切换角色    L 排行榜", 20, (box.centerx, box.y + 300), CREAM_WHITE, center=True)
+            _draw_outlined_text(
+                surface,
+                f"第 {engine.current_level}/{TOTAL_LEVELS} 关 · {theme.name}   海拔 {engine.altitude:.1f}m",
+                21,
+                (box.centerx, box.y + 146),
+                CREAM_WHITE,
+                center=True,
+            )
+            _draw_outlined_text(surface, "P / Esc / Enter 继续攀登", 22, (box.centerx, box.y + 236), CREAM_WHITE, center=True)
+            _draw_outlined_text(surface, "R 重开本关    C 换角色/选关    L 排行榜    N 切歌", 19, (box.centerx, box.y + 298), CREAM_WHITE, center=True)
+            return
+
+        spec = CHARACTERS[engine.player.char_index]
+        if engine.state == "STAGE_CLEAR":
+            nxt = get_level_theme(engine.current_level + 1)
+            draw_pixel_panel(surface, box, fill=(255, 242, 174), px=4)
+            _draw_outlined_text(
+                surface,
+                f"★ 第 {engine.current_level} 关 过关：{theme.name}！★",
+                34,
+                (box.centerx, box.y + 54),
+                GOLD_ACCENT,
+                center=True,
+            )
+            draw_character_on_wheel(surface, spec, box.centerx, box.y + 188, engine.time * 7.0, engine.time, scale=3, mood="happy")
+            f_st = self.fonts.get(20, bold=True)
+            lines = [
+                f"当前积分：{engine.score} (+500 过关奖励)   金币：{engine.coins} 枚",
+                f"累计击败哥布林：{engine.goblins_defeated} 只   累计用时：{engine.run_time:.1f} 秒",
+                f"下一关奖励：保留武器与积分，并回复 +2 颗爱心（上限 {MAX_HP}）",
+            ]
+            for idx, ln in enumerate(lines):
+                s = f_st.render(ln, False, OUTLINE_DARK)
+                surface.blit(s, (box.centerx - s.get_width() // 2, box.y + 224 + idx * 34))
+            _draw_outlined_text(
+                surface,
+                f"按 Enter / Space 立即进入第 {nxt.level_num} 关：{nxt.name}！",
+                22,
+                (box.centerx, box.bottom - 76),
+                MINT_GREEN,
+                center=True,
+            )
+            _draw_outlined_text(surface, "R 重玩本关    Esc 返回主菜单", 17, (box.centerx, box.bottom - 34), CREAM_WHITE, center=True)
             return
 
         is_win = engine.state == "VICTORY"
         draw_pixel_panel(surface, box, fill=(255, 240, 168) if is_win else CREAM_PANEL, px=4)
-        title = "★ 100m 登顶胜利！★" if is_win else "挑战结束 · 再接再厉"
-        title_col = GOLD_ACCENT if is_win else CORAL_RED
-        _draw_outlined_text(surface, title, 40, (box.centerx, box.y + 56), title_col, center=True)
+        title = "★ 全 10 关终极通关胜利！★" if is_win else "挑战结束 · 再接再厉"
+        _draw_outlined_text(surface, title, 38, (box.centerx, box.y + 52), GOLD_ACCENT if is_win else CORAL_RED, center=True)
+        draw_character_on_wheel(surface, spec, box.centerx, box.y + 188, engine.time * 6.0, engine.time, scale=3, mood="happy" if is_win else "hurt")
 
-        spec = CHARACTERS[engine.player.char_index]
-        draw_character_on_wheel(
-            surface,
-            spec,
-            box.centerx,
-            box.y + 196,
-            engine.time * 6.0,
-            engine.time,
-            scale=3,
-            mood="happy" if is_win else "hurt",
-        )
-
-        # 排行榜名次与新纪录高亮
         if engine.last_is_new_record:
-            _draw_outlined_text(surface, "★ 恭喜刷新排行榜第 1 名新纪录！★", 22, (box.centerx, box.y + 224), GOLD_ACCENT, center=True)
+            _draw_outlined_text(surface, "★ 恭喜刷新排行榜第 1 名新纪录！★", 22, (box.centerx, box.y + 216), GOLD_ACCENT, center=True)
         elif engine.last_rank is not None:
-            _draw_outlined_text(surface, f"已载入本地排行榜：第 {engine.last_rank} 名！", 21, (box.centerx, box.y + 224), MINT_GREEN, center=True)
+            _draw_outlined_text(surface, f"已载入本地排行榜：第 {engine.last_rank} 名！", 21, (box.centerx, box.y + 216), MINT_GREEN, center=True)
 
-        f_stat = self.fonts.get(21, bold=True)
+        f_stat = self.fonts.get(20, bold=True)
         stats = [
-            f"角色：{spec.name}      最高海拔：{engine.altitude:.1f} m / 100 m",
-            f"总积分：{engine.score}      金币收集：{engine.coins} 枚",
-            f"本次用时：{engine.run_time:.1f} 秒      剩余爱心：{engine.player.hp}/{MAX_HP}",
+            f"角色：{spec.name}   到达关卡：第 {engine.current_level}/{TOTAL_LEVELS} 关 ({theme.name})",
+            f"最高海拔：{engine.altitude:.1f}m / 100m   击败哥布林：{engine.goblins_defeated} 只",
+            f"总积分：{engine.score}   金币：{engine.coins} 枚   用时：{engine.run_time:.1f}s   剩余HP：{engine.player.hp}/{MAX_HP}",
         ]
         for idx, line in enumerate(stats):
             s = f_stat.render(line, False, OUTLINE_DARK)
-            surface.blit(s, (box.centerx - s.get_width() // 2, box.y + 258 + idx * 34))
+            surface.blit(s, (box.centerx - s.get_width() // 2, box.y + 252 + idx * 34))
 
         _draw_outlined_text(
             surface,
-            "Enter / R 再来一局    C 更换角色    L 查看排行榜    Esc 主菜单",
+            "Enter / R 再来一局    C 更换角色/选关    L 查看排行榜    Esc 主菜单",
             18,
             (box.centerx, box.bottom - 38),
             CREAM_WHITE,
