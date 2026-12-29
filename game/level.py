@@ -54,6 +54,11 @@ class Platform:
         return self.kind == "oneway"
 
     @property
+    def is_passthrough_ledge(self) -> bool:
+        """浮空阶梯/移动/碎裂/单向平台支持从下方和侧边顺畅跃上站稳，绝不向后弹回或撞头。"""
+        return self.kind in ("oneway", "moving", "crumble", "brick", "stone")
+
+    @property
     def is_solid_now(self) -> bool:
         return not (self.kind == "crumble" and self.crumble_state == "broken")
 

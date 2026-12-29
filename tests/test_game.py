@@ -580,3 +580,97 @@ def test_four_rage_synth_bgms_sfx_font_and_all_screens_render(tmp_path: Path):
     engine.render(surf)  # GAME_OVER
 
     assert run_smoke_test() == 0
+
+
+def test_floating_step_and_moving_platform_smooth_landing_no_bounce_back(tmp_path: Path):
+    """回归测试：浮空台阶、上下移动平台与厚实地面边缘皆可顺畅跳上站稳，绝不向后推挤弹回，且 ? 砖仍可从下方顶撞。"""
+    engine = GameEngine(sound_enabled=False, seed=77, leaderboard_path=tmp_path / "lb.json")
+    engine.start_run(char_index=2, level_num=1)
+    engine.level.goblins.clear()
+    engine.level.hazards.clear()
+
+    # 1. 上下移动平台正在向上运动时，从左边缘斜跳上来不会向后弹回，且可稳稳站立随平台升降
+    moving_y = Platform(400.0, -140.0, 192.0, 48.0, kind="moving", move_axis="y", move_range=52.8, move_speed=1.8)
+    engine.level.platforms = [
+        Platform(0.0, 0.0, 360.0, 96.0, kind="ground"),
+        moving_y,
+    ]
+    engine.level.qblocks = []
+    moving_y.dy = -3.0  # 模拟平台本帧刚向上移动 3px，脚部略低于平台上沿
+    engine.player.x = 394.0
+    engine.player.y = -137.0
+    engine.player.prev_y = -142.0
+    engine.player.vx = 260.0
+    engine.player.vy = 60.0
+    engine.player.on_ground = False
+    engine.player.standing_platform = None
+
+    engine.player.update(1 / 60, engine.level, move_left=False, move_right=True, hold_down=False)
+    assert engine.player.on_ground is True
+    assert engine.player.standing_platform is moving_y
+    assert engine.player.x >= 394.0  # 绝不被向后弹回左侧
+    assert engine.player.vx > 0.0
+
+    # 站稳后跟随平台连续升降 30 帧不脱脚
+    engine.player.x = 480.0
+    for step in range(30):
+        moving_y.update(step / 60.0, 1 / 60.0)
+        engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=False, hold_down=False)
+        assert engine.player.on_ground is True
+        assert engine.player.standing_platform is moving_y
+
+    # 2. 浮空 brick/stone/crumble 台阶支持从下方/斜侧顺畅起跳穿过并站上平面
+    for pkind in ("brick", "stone", "crumble"):
+        step_plat = Platform(300.0, -110.0, 240.0, 48.0, kind=pkind)
+        engine.level.platforms = [Platform(0.0, 0.0, 600.0, 96.0, kind="ground"), step_plat]
+        engine.player.x = 310.0
+        engine.player.y = -65.0
+        engine.player.prev_y = -55.0
+        engine.player.vx = 220.0
+        engine.player.vy = -520.0
+        engine.player.on_ground = False
+        engine.player.standing_platform = None
+        # 持续上升应顺利穿过浮空阶梯而不是被向下撞头或向后弹回
+        for _ in range(18):
+            engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=True, hold_down=False)
+        assert engine.player.x > 340.0
+        # 下落后应稳稳站上台阶平面
+        for _ in range(40):
+            engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=False, hold_down=False)
+            if engine.player.on_ground and engine.player.standing_platform is step_plat:
+                break
+        assert engine.player.on_ground is True
+        assert engine.player.standing_platform is step_plat
+
+    # 3. 厚实 ground 台阶脚部边缘宽容：脚底距顶面 12px 内右移不向后撞墙，顺利踏上顶面
+    high_ground = Platform(300.0, -100.0, 240.0, 96.0, kind="ground")
+    engine.level.platforms = [Platform(0.0, 0.0, 260.0, 96.0, kind="ground"), high_ground]
+    engine.player.x = 290.0
+    engine.player.y = -90.0  # 脚底距顶面 10px（<= 18px 宽容）
+    engine.player.prev_y = -94.0
+    engine.player.vx = 260.0
+    engine.player.vy = 40.0
+    engine.player.on_ground = False
+    engine.player.standing_platform = None
+    engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=True, hold_down=False)
+    assert engine.player.on_ground is True
+    assert engine.player.standing_platform is high_ground
+    assert engine.player.x > 290.0
+
+    # 4. ? 问号砖块仍可正常从下方顶撞出奖励
+    qb = QuestionBlock(x=180.0, y=-140.0, reward="coins")
+    engine.level.platforms = [Platform(0.0, 0.0, 500.0, 96.0, kind="ground")]
+    engine.level.qblocks = [qb]
+    engine.player.x = 204.0
+    engine.player.y = qb.y + qb.h + 70.0
+    engine.player.vx = 0.0
+    engine.player.vy = -520.0
+    engine.player.on_ground = False
+    bumped_any = False
+    for _ in range(5):
+        _, bumped = engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=False, hold_down=False)
+        if qb in bumped:
+            bumped_any = True
+            break
+    assert bumped_any is True
+

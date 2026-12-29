@@ -341,14 +341,17 @@ class Player:
             if self.active_slash.timer <= 0.0:
                 self.active_slash = None
 
-        # 跟随脚下移动平台平移（若碎裂平台已坍塌则立刻悬空）
+        # 跟随脚下移动平台平移（上下移动平台锁紧上表面避免浮点/取整错位导致误弹飞；碎裂坍塌则立刻悬空）
         if self.on_ground and self.standing_platform is not None:
             if not self.standing_platform.is_solid_now:
                 self.on_ground = False
                 self.standing_platform = None
             else:
                 self.x += self.standing_platform.dx
-                self.y += self.standing_platform.dy
+                if self.standing_platform.dy != 0.0 and abs(self.y - self.standing_platform.rect.top) <= 24.0:
+                    self.y = float(self.standing_platform.rect.top)
+                else:
+                    self.y += self.standing_platform.dy
 
         # 1. 水平移动 + 强力空中转体回跳控制
         dir_x = (1 if move_right else 0) - (1 if move_left else 0)
@@ -418,12 +421,28 @@ class Player:
         self.vy = min(MAX_FALL_SPEED, self.vy + gravity * dt)
 
         # 4. 水平位移与实心砖块/问号块碰撞
+        # 浮空阶梯/移动/碎裂/单向平台不执行侧面阻挡；厚实地面也提供 18px 脚部边缘宽容，绝不向后弹飞
+        ledge_top_forgiveness = 18.0
         self.x += self.vx * dt
         self.x = max(PLAYER_W * 0.5, min(level.world_width - PLAYER_W * 0.5, self.x))
         p_rect = self.rect
-        solids = [p.rect for p in level.platforms if p.is_solid_now and not p.is_oneway] + [qb.rect for qb in level.qblocks]
-        for s_rect in solids:
+        solid_plats = [p.rect for p in level.platforms if p.is_solid_now and not p.is_passthrough_ledge]
+        for s_rect in solid_plats:
             if p_rect.colliderect(s_rect):
+                if self.y <= s_rect.top + ledge_top_forgiveness:
+                    continue
+                if self.vx > 0:
+                    self.x = s_rect.left - PLAYER_W * 0.5
+                    self.vx = 0.0
+                elif self.vx < 0:
+                    self.x = s_rect.right + PLAYER_W * 0.5
+                    self.vx = 0.0
+                p_rect = self.rect
+        for qb in level.qblocks:
+            s_rect = qb.rect
+            if p_rect.colliderect(s_rect):
+                if self.y <= s_rect.top + 10.0 and self.vy >= 0.0:
+                    continue
                 if self.vx > 0:
                     self.x = s_rect.left - PLAYER_W * 0.5
                     self.vx = 0.0
@@ -448,16 +467,11 @@ class Player:
                 pr = plat.rect
                 if not p_rect.colliderect(pr):
                     continue
-                if plat.is_oneway:
-                    if self.drop_through_timer > 0.0:
-                        continue
-                    if prev_bottom <= pr.top + 14.0:
-                        self.y = float(pr.top)
-                        self.vy = 0.0
-                        self.on_ground = True
-                        self.standing_platform = plat
-                        p_rect = self.rect
-                elif prev_bottom <= pr.top + 20.0:
+                if plat.is_oneway and self.drop_through_timer > 0.0:
+                    continue
+                upward_lift = max(0.0, -plat.dy)
+                tol = (18.0 if plat.is_oneway else 22.0) + upward_lift
+                if prev_bottom <= pr.top + tol:
                     self.y = float(pr.top)
                     self.vy = 0.0
                     self.on_ground = True
@@ -475,7 +489,7 @@ class Player:
                     p_rect = self.rect
         else:
             for plat in level.platforms:
-                if not plat.is_solid_now or plat.is_oneway:
+                if not plat.is_solid_now or plat.is_passthrough_ledge:
                     continue
                 pr = plat.rect
                 if p_rect.colliderect(pr) and prev_top >= pr.bottom - 18.0:
