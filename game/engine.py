@@ -235,6 +235,12 @@ class GameEngine:
             _is_key_or_scancode_pressed(keys, pygame.K_DOWN, pygame.KSCAN_DOWN)
             or _is_key_or_scancode_pressed(keys, pygame.K_s, pygame.KSCAN_S)
         )
+        if not self.held_left:
+            self._held_left_keys.clear()
+        if not self.held_right:
+            self._held_right_keys.clear()
+        if not self.held_down:
+            self._held_down_keys.clear()
 
     def start_run(
         self,

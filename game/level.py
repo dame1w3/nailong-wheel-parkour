@@ -55,8 +55,8 @@ class Platform:
 
     @property
     def is_passthrough_ledge(self) -> bool:
-        """浮空阶梯/移动/碎裂/单向平台支持从下方和侧边顺畅跃上站稳，绝不向后弹回或撞头。"""
-        return self.kind in ("oneway", "moving", "crumble", "brick", "stone")
+        """所有浮空/抬升阶梯平台（含抬升草地、砖块、石台、移动、碎裂、单向平台）均可顺畅跃上站稳，绝不向后弹回或撞头。"""
+        return self.kind in ("oneway", "moving", "crumble", "brick", "stone") or self.y < -1.0
 
     @property
     def is_solid_now(self) -> bool:
@@ -496,7 +496,7 @@ def build_level(level_num: int = 1) -> LevelData:
             add_coin_arc(cx + 4.0, alt, 3, 1.0, 0.5)
             if zone in (0, 1):
                 weapon_idx += 1
-                add_qblock(cx + 5.8, alt, "weapon", "")
+                add_qblock(cx + 3.8, alt, "weapon", "")
         elif pkind == "crumble":
             add_coin_arc(cx + 0.6, alt, 3, 1.0, 0.6)
         elif pkind.startswith("moving"):

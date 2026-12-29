@@ -421,56 +421,66 @@ class Player:
         self.vy = min(MAX_FALL_SPEED, self.vy + gravity * dt)
 
         # 4. 水平位移与实心砖块/问号块碰撞
-        # 浮空阶梯/移动/碎裂/单向平台不执行侧面阻挡；厚实地面也提供 18px 脚部边缘宽容，绝不向后弹飞
-        ledge_top_forgiveness = 18.0
-        self.x += self.vx * dt
-        self.x = max(PLAYER_W * 0.5, min(level.world_width - PLAYER_W * 0.5, self.x))
-        p_rect = self.rect
-        solid_plats = [p.rect for p in level.platforms if p.is_solid_now and not p.is_passthrough_ledge]
-        for s_rect in solid_plats:
-            if p_rect.colliderect(s_rect):
-                if self.y <= s_rect.top + ledge_top_forgiveness:
-                    continue
-                if self.vx > 0:
-                    self.x = s_rect.left - PLAYER_W * 0.5
-                    self.vx = 0.0
-                elif self.vx < 0:
-                    self.x = s_rect.right + PLAYER_W * 0.5
-                    self.vx = 0.0
-                p_rect = self.rect
-        for qb in level.qblocks:
-            s_rect = qb.rect
-            if p_rect.colliderect(s_rect):
-                if self.y <= s_rect.top + 10.0 and self.vy >= 0.0:
-                    continue
-                if self.vx > 0:
-                    self.x = s_rect.left - PLAYER_W * 0.5
-                    self.vx = 0.0
-                elif self.vx < 0:
-                    self.x = s_rect.right + PLAYER_W * 0.5
-                    self.vx = 0.0
-                p_rect = self.rect
-
-        # 5. 垂直位移与平台着陆 / 碎裂砖触发 / 问号块顶撞
-        was_grounded = self.on_ground
+        # 所有浮空/抬升阶梯平台均不执行侧面阻挡；对地面与问号块也严格忽略脚下/同高接缝与脚部 22px 边缘宽容，
+        # 并采用定向入墙判定，彻底杜绝跳上台阶后向后弹回或左右移动卡死！
+        ledge_top_forgiveness = 22.0
+        half_w = PLAYER_W * 0.5
+        prev_x = self.x
         prev_bottom = self.y
         prev_top = self.y - PLAYER_H
+        prev_standing = self.standing_platform
+        was_grounded = self.on_ground
+
+        self.x += self.vx * dt
+        self.x = max(half_w, min(level.world_width - half_w, self.x))
+        p_rect = self.rect
+
+        for plat in level.platforms:
+            if not plat.is_solid_now or plat.is_passthrough_ledge or plat is prev_standing:
+                continue
+            s_rect = plat.rect
+            if s_rect.top >= prev_bottom - 4.0:
+                continue
+            if not p_rect.colliderect(s_rect):
+                continue
+            if self.y <= s_rect.top + ledge_top_forgiveness:
+                if self.vy >= 0.0:
+                    self.y = float(s_rect.top)
+                    self.vy = 0.0
+                    self.on_ground = True
+                    self.standing_platform = plat
+                    p_rect = self.rect
+                continue
+            if self.vx > 0.0 and prev_x + half_w <= s_rect.left + 8.0:
+                self.x = s_rect.left - half_w
+                self.vx = 0.0
+                p_rect = self.rect
+            elif self.vx < 0.0 and prev_x - half_w >= s_rect.right - 8.0:
+                self.x = s_rect.right + half_w
+                self.vx = 0.0
+                p_rect = self.rect
+
+        # 问号砖块保留底部顶撞出奖励与顶部平稳站立，不做空中侧面急停阻挡，确保跳上问号砖拾取武器丝滑不卡顿
+
+        # 5. 垂直位移与平台着陆 / 碎裂砖触发 / 问号块顶撞
         self.y += self.vy * dt
         self.on_ground = False
         self.standing_platform = None
         p_rect = self.rect
 
         if self.vy >= 0.0:
+            land_probe = p_rect.copy()
+            land_probe.height += 1
             for plat in level.platforms:
                 if not plat.is_solid_now:
                     continue
                 pr = plat.rect
-                if not p_rect.colliderect(pr):
+                if not land_probe.colliderect(pr):
                     continue
                 if plat.is_oneway and self.drop_through_timer > 0.0:
                     continue
                 upward_lift = max(0.0, -plat.dy)
-                tol = (18.0 if plat.is_oneway else 22.0) + upward_lift
+                tol = (20.0 if plat.is_oneway else 24.0) + upward_lift
                 if prev_bottom <= pr.top + tol:
                     self.y = float(pr.top)
                     self.vy = 0.0
@@ -479,14 +489,18 @@ class Player:
                     if plat.kind == "crumble" and plat.trigger_crumble():
                         events.append("crumble_start")
                     p_rect = self.rect
+                    land_probe = p_rect.copy()
+                    land_probe.height += 1
             for qb in level.qblocks:
                 qr = qb.rect
-                if p_rect.colliderect(qr) and prev_bottom <= qr.top + 18.0:
+                if land_probe.colliderect(qr) and prev_bottom <= qr.top + 22.0:
                     self.y = float(qr.top)
                     self.vy = 0.0
                     self.on_ground = True
                     self.standing_platform = None
                     p_rect = self.rect
+                    land_probe = p_rect.copy()
+                    land_probe.height += 1
         else:
             for plat in level.platforms:
                 if not plat.is_solid_now or plat.is_passthrough_ledge:

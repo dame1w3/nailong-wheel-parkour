@@ -674,3 +674,141 @@ def test_floating_step_and_moving_platform_smooth_landing_no_bounce_back(tmp_pat
             break
     assert bumped_any is True
 
+
+def test_all_platform_kinds_no_edge_bounce_and_zero_horizontal_lockup(tmp_path: Path):
+    """回归测试：
+    (a) 跳上所有平台类型（抬升 ground/平地 ground/brick/stone/oneway/moving_x/moving_y/crumble/qblock）左右边缘绝不向后弹回；
+    (b) 着陆任意平台（含移动平台、碎裂砖、同高相邻接缝平台、问号砖及其附近）后按左/右键立刻流畅移动，绝不左右卡死；
+    (c) 全部 1~10 关无抬升实心墙阻挡，且无问号砖卡在平台起跳边缘。
+    """
+    engine = GameEngine(sound_enabled=False, seed=88, leaderboard_path=tmp_path / "lb.json")
+    engine.start_run(char_index=2, level_num=1)
+    engine.level.goblins.clear()
+    engine.level.hazards.clear()
+
+    # (a) 逐一验证全部平台类型（左缘右跳 & 右缘左跳）均不向后弹飞或水平归零
+    platform_cases = [
+        ("elevated_ground", Platform(300.0, -120.0, 240.0, 96.0, kind="ground")),
+        ("flat_ground", Platform(300.0, 0.0, 240.0, 96.0, kind="ground")),
+        ("brick", Platform(300.0, -120.0, 240.0, 48.0, kind="brick")),
+        ("stone", Platform(300.0, -120.0, 240.0, 48.0, kind="stone")),
+        ("oneway", Platform(300.0, -120.0, 240.0, 48.0, kind="oneway")),
+        ("moving_x", Platform(300.0, -120.0, 192.0, 48.0, kind="moving", move_axis="x", move_range=72.0, move_speed=1.6)),
+        ("moving_y", Platform(300.0, -120.0, 192.0, 48.0, kind="moving", move_axis="y", move_range=52.8, move_speed=1.8)),
+        ("crumble", Platform(300.0, -120.0, 192.0, 48.0, kind="crumble")),
+    ]
+    for label, plat in platform_cases:
+        # 从左边缘接近顶面（脚低 14px）向右跳上 -> 绝不向左弹回
+        engine.level.platforms = [Platform(0.0, 120.0, 900.0, 96.0, kind="ground"), plat]
+        engine.level.qblocks = []
+        engine.player.x = plat.x - 10.0
+        engine.player.y = plat.y + 14.0
+        engine.player.prev_y = plat.y + 10.0
+        engine.player.vx = 280.0
+        engine.player.vy = 40.0
+        engine.player.on_ground = False
+        engine.player.standing_platform = None
+        engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=True, hold_down=False)
+        assert engine.player.x > plat.x - 10.0, f"{label} left-edge bounced backward"
+        assert engine.player.vx > 0.0, f"{label} left-edge zeroed vx"
+        assert engine.player.on_ground is True, f"{label} left-edge failed to land"
+
+        # 从右边缘接近顶面（脚低 14px）向左跳上 -> 绝不向右弹回
+        engine.player.x = plat.x + plat.w + 10.0
+        engine.player.y = plat.y + 14.0
+        engine.player.prev_y = plat.y + 10.0
+        engine.player.vx = -280.0
+        engine.player.vy = 40.0
+        engine.player.on_ground = False
+        engine.player.standing_platform = None
+        engine.player.update(1 / 60.0, engine.level, move_left=True, move_right=False, hold_down=False)
+        assert engine.player.x < plat.x + plat.w + 10.0, f"{label} right-edge bounced backward"
+        assert engine.player.vx < 0.0, f"{label} right-edge zeroed vx"
+        assert engine.player.on_ground is True, f"{label} right-edge failed to land"
+
+        # (b) 着陆在该平台正中后，左右连续移动均立刻顺畅响应（零水平卡死）
+        plat.crumble_state = "solid"
+        plat.crumble_timer = 0.0
+        engine.player.x = plat.x + plat.w * 0.5
+        engine.player.y = float(plat.rect.top)
+        engine.player.vx = 0.0
+        engine.player.vy = 0.0
+        engine.player.on_ground = True
+        engine.player.standing_platform = plat
+        rel_start = engine.player.x - plat.x
+        for step in range(8):
+            plat.update(step / 60.0, 1 / 60.0)
+            engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=True, hold_down=False)
+        rel_after_right = engine.player.x - plat.x
+        assert rel_after_right > rel_start + 10.0 and engine.player.vx > 150.0, f"{label} locked moving right after landing"
+        for step in range(8, 22):
+            plat.update(step / 60.0, 1 / 60.0)
+            engine.player.update(1 / 60.0, engine.level, move_left=True, move_right=False, hold_down=False)
+        rel_after_left = engine.player.x - plat.x
+        assert rel_after_left < rel_after_right - 15.0 and engine.player.vx < -150.0, f"{label} locked moving left after landing"
+
+    # (a)+(b) ? 问号砖左右边缘跳上不弹回 + 站上抖动中的 ? 砖后左右移动不卡死
+    qb = QuestionBlock(x=320.0, y=-148.8, reward="coins")
+    engine.level.platforms = [Platform(0.0, 0.0, 700.0, 96.0, kind="ground")]
+    engine.level.qblocks = [qb]
+    engine.player.x = qb.x - 10.0
+    engine.player.y = qb.y + 14.0
+    engine.player.prev_y = qb.y + 10.0
+    engine.player.vx = 260.0
+    engine.player.vy = 30.0
+    engine.player.on_ground = False
+    engine.player.standing_platform = None
+    engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=True, hold_down=False)
+    assert engine.player.x > qb.x - 10.0 and engine.player.vx > 0.0 and engine.player.on_ground is True
+
+    # 问号砖弹跳动画期间站在其顶部向左右走均不卡死
+    qb.trigger_bump()
+    qb.update(1 / 60.0)
+    engine.player.x = qb.x + 24.0
+    engine.player.y = float(qb.rect.top)
+    engine.player.vx = 0.0
+    engine.player.vy = 0.0
+    engine.player.on_ground = True
+    engine.player.standing_platform = None
+    x0 = engine.player.x
+    for _ in range(5):
+        qb.update(1 / 60.0)
+        engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=True, hold_down=False)
+    assert engine.player.x > x0 + 8.0
+    x1 = engine.player.x
+    for _ in range(10):
+        qb.update(1 / 60.0)
+        engine.player.update(1 / 60.0, engine.level, move_left=True, move_right=False, hold_down=False)
+    assert engine.player.x < x1 - 12.0
+
+    # (b) 同高度相邻接缝实心地面平台：跨过接缝左右自由行走绝不卡死
+    g_left = Platform(0.0, 0.0, 240.0, 96.0, kind="ground")
+    g_right = Platform(240.0, 0.0, 240.0, 96.0, kind="ground")
+    engine.level.platforms = [g_left, g_right]
+    engine.level.qblocks = []
+    engine.player.x = 210.0
+    engine.player.y = 0.0
+    engine.player.vx = 0.0
+    engine.player.vy = 0.0
+    engine.player.on_ground = True
+    engine.player.standing_platform = g_left
+    for _ in range(18):
+        engine.player.update(1 / 60.0, engine.level, move_left=False, move_right=True, hold_down=False)
+    assert engine.player.x > 265.0 and engine.player.standing_platform is g_right
+    for _ in range(30):
+        engine.player.update(1 / 60.0, engine.level, move_left=True, move_right=False, hold_down=False)
+    assert engine.player.x < 200.0 and engine.player.standing_platform is g_left
+
+    # (c) 全部 1~10 关：所有抬升台阶均为 passthrough_ledge，且所有问号砖距离右侧起跳边缘 >= 80px
+    for lv_num in range(1, TOTAL_LEVELS + 1):
+        lv = build_level(lv_num)
+        for plat in lv.platforms:
+            if plat.y < -1.0:
+                assert plat.is_passthrough_ledge is True
+        for block in lv.qblocks:
+            for plat in lv.platforms:
+                if plat.x <= block.x <= plat.x + plat.w and 0.0 < (plat.y - block.y) < 200.0:
+                    right_clearance = (plat.x + plat.w) - (block.x + block.w)
+                    assert right_clearance >= 80.0, f"Lv{lv_num} qblock too close to right takeoff edge: {right_clearance}"
+
+
